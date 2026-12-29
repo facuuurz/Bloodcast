@@ -1,0 +1,23 @@
+name: compare
+on:
+  workflow_dispatch:
+  push:
+    paths: [scripts/compare.ps1, .github/workflows/compare.yml]
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/v0.0.26/tools/install/install.ps1 -OutFile install.ps1
+          pwsh -File install.ps1 -Version 0.0.26
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -Append $env:GITHUB_PATH
+      - name: Build and compare
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          blood build bloodcast.main -o dist\bloodcast.exe
+          pwsh -File scripts/compare.ps1

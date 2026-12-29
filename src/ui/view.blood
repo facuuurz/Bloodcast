@@ -296,15 +296,17 @@ priv fn footer(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, now_ns:
 pub fn field_id() -> ui.Id { ui.key("root").child("panel").child("head").child("q") }
 
 pub fn draw(s: State, now_ns: u64, mut v: ui.View<Msg>) {
+    v.key(.Hotkey { id: 1 }, ui.Mods {}, .Toggle)
     let t = bloodcast.look.palette(s.settings.theme)
-    // Opening fades and settles in; both restart because the spring's name changes per showing.
-    let shown = v.spring("in${s.shows % 2}", if s.visible { 1.0 } else { 0.0 }, motion.SNAP)
-    let ease = std.num.clamp(shown, 0.0f32, 1.0f32)
     v.col("root", ui.Box { h: .Fill, pad: ui.Insets.all(MARGIN) }) { mut v =>
+        // A hidden window presents no frames, so an animation left running there would never
+        // settle and would keep the process awake. Hidden means empty, and mounting the panel
+        // again is also what plays its entrance.
+        if !s.visible { return }
         let panel = v.style(ui.Style {
             bg: .Some(t.bg), radius: 14.0, border_w: 1.0, border: .Some(t.edge), clip_children: true
             shadow_blur: 26.0, shadow_dy: 9.0, shadow_alpha: t.shadow
-            opacity: ease, scale: 0.97 + 0.03 * ease
+            fade_enter: true, enter_dy: 10.0, group_opacity: true
         })
         v.col("panel", ui.Box { w: .Fixed(WIDTH), h: .Fixed(HEIGHT), style: panel }) { mut v =>
             v.row("head", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 12.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
@@ -354,5 +356,4 @@ pub fn draw(s: State, now_ns: u64, mut v: ui.View<Msg>) {
         }
     }
     v.key(.Escape, ui.Mods {}, .Back)
-    v.key(.Hotkey { id: 1 }, ui.Mods {}, .Toggle)
 }
