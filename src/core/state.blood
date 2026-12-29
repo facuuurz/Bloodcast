@@ -47,6 +47,8 @@ pub struct State {
     pub sel: u64 = 0
     /// First row, or first line of `detail`, on screen.
     pub top: u64 = 0
+    /// Wheel travel, in points, that has not added up to a row yet.
+    pub rolled: f32 = 0.0
     /// Position while walking past searches with Up on an empty query.
     pub past: Option<u64> = .None
     pub toast: str = ""

@@ -403,3 +403,22 @@ pub fn State.move_by(mut s: State, by: i64, now_ns: u64) needs { std.sys.Clock, 
     if by == -1 && at < 0 { at = n - 1 }
     s.sel = std.num.clamp(at, 0, n - 1).to_u64()
 }
+
+/// Points of wheel travel per row. One notch of a mouse wheel is 24 points on Linux.
+const NOTCH: f32 = 24.0
+
+/// Follows the mouse wheel or a trackpad. Stops at both ends instead of wrapping around.
+pub fn State.wheel(mut s: State, by: f32) {
+    // Turning back starts afresh, so the first notch the other way always counts.
+    if by * s.rolled < 0.0 { s.rolled = 0.0 }
+    s.rolled += by
+    let steps = std.f32.trunc(s.rolled / NOTCH)
+    s.rolled -= steps * NOTCH
+    let n = steps.to_i64()
+    if s.rows.is_empty() || !s.detail.is_empty() {
+        let lines = s.detail.lines().len().to_i64()
+        s.top = std.num.clamp(s.top.to_i64() + n, 0, std.num.max(lines - 6, 0)).to_u64()
+        return
+    }
+    s.sel = std.num.clamp(s.sel.to_i64() + n, 0, s.rows.len().to_i64() - 1).to_u64()
+}

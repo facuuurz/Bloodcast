@@ -74,6 +74,8 @@ priv fn bind(mut s: State) needs { ui.WindowHost, bloodcast.x11.Xcb } {
 }
 
 priv fn step(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, now: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, bloodcast.x11.Xcb, bloodcast.unix.Unix, bloodcast.win.Win } {
+    // A click moves the keyboard focus to what was clicked. Typing must keep working after it.
+    let clicked = m is .Click(_) || m is .Refocus || m is .Back
     match move m {
         .Typed(text) => {
             s.query = text
@@ -81,7 +83,8 @@ priv fn step(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, now: u64) needs 
             s.refresh(false, now)
         }
         .Move(by) => s.move_by(by, now)
-        .Scroll(by) => s.move_by(by, now)
+        .Scroll(by) => s.wheel(by)
+        .Refocus => {}
         .Run => {
             if !s.rows.is_empty() {
                 let act = s.rows[if s.detail.is_empty() { s.sel } else { 0 }].act.clone()
@@ -134,7 +137,7 @@ priv fn step(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, now: u64) needs 
     }
     if s.rebind { bind(mut s); s.rebind = false; s.refresh(true, now) }
     s.settle()
-    if s.visible && !s.desk.was_visible { cmds.focus(field_id()) }
+    if s.visible && (clicked || !s.desk.was_visible) { cmds.focus(field_id()) }
     s.desk.was_visible = s.visible
     if s.quit { cmds.quit() }
 }

@@ -271,3 +271,20 @@ test "every page draws, in every theme" {
         }
     }
 }
+
+test "the wheel reaches the list and stops at both ends" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        let w = ui.Scene.open<Msg>(256, WIDTH + MARGIN * 2.0, HEIGHT + MARGIN * 2.0)
+        frame(s, mut w)
+        w.input_with(mut s, ui.Input.Wheel { x: 300.0, y: 300.0, dy: 24.0 }, { s, mut v => draw(s, 1, mut v) }) { mut s, move m, move cmds => if m is .Scroll(by) { s.wheel(by) }; cmds }
+        assert s.sel == 1
+        s.wheel(10.0)
+        s.wheel(-24.0)
+        assert s.sel == 0
+        s.wheel(-240.0)
+        assert s.sel == 0
+        s.wheel(99999.0)
+        assert s.sel == s.rows.len() - 1
+    }
+}

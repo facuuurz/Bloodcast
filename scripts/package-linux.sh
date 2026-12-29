@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds Bloodcast and packs it with the one library it needs that distributions do not carry.
-# Usage: scripts/package-linux.sh  (needs blood, clang 19+, patchelf and the packages in docs/building.md)
+# Usage: scripts/package-linux.sh  (needs blood, clang 19+, patchelf and the packages in docs/BUILDING.md)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^    version: "\(.*\)"/\1/p' package.blood)

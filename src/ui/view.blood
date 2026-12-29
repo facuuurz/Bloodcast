@@ -11,7 +11,10 @@ pub enum Msg {
     Back
     Erase
     Click { row: u64 }
-    Scroll { by: i64 }
+    /// The wheel moved, in points.
+    Scroll { by: f32 }
+    /// An empty part of the panel was clicked.
+    Refocus
     Focus { on: bool }
     Toggle
     /// The X11 connection has events.
@@ -147,10 +150,11 @@ priv fn meter(mut v: ui.View<Msg>, i: u64, x: f32, t: bloodcast.look.Palette, ti
     }
 }
 
-priv fn row(mut v: ui.View<Msg>, r: Row, i: u64, t: bloodcast.look.Palette) {
+priv fn row(mut v: ui.View<Msg>, r: Row, i: u64, picked: bool, t: bloodcast.look.Palette) {
     let title = ui.Font.sized(14.0, ui.FACE_MEDIUM)
     let small = ui.Font.sized(12.5, ui.FACE_REGULAR)
-    let hover = v.style(ui.Style { hover_bg: .Some(t.hover), radius: 9.0, pad: ui.Insets.xy(10.0, 0.0) })
+    // The selected row keeps its own highlight under the pointer.
+    let hover = v.style(ui.Style { hover_bg: .Some(if picked { ui.Color.clear() } else { t.hover }), radius: 9.0, pad: ui.Insets.xy(10.0, 0.0) })
     v.row_ix(i, ui.Box { h: .Fixed(ROW), align: .Center, gap: 11.0, style: hover }) { mut v =>
         v.on_click(.Click(i))
         tile(mut v, r, t)
@@ -213,7 +217,7 @@ priv fn list(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, height: f
                     v.col_at("sec", i, ui.Box { h: .Fixed(SECTION) }) { mut v => v.text("s", s.rows[i].section, title) }
                     used += SECTION
                 }
-                row(mut v, s.rows[i], i, t)
+                row(mut v, s.rows[i], i, i == s.sel, t)
                 used += ROW
             }
         }
@@ -310,6 +314,7 @@ pub fn draw(s: State, now_ns: u64, mut v: ui.View<Msg>) {
             fade_enter: true, enter_dy: 10.0, group_opacity: true
         })
         v.col("panel", ui.Box { w: .Fixed(WIDTH), h: .Fixed(HEIGHT), style: panel }) { mut v =>
+            v.on_click(.Refocus)
             v.row("head", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 12.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
                 if s.page.is_empty() {
                     v.canvas_static("glass", ui.Size { w: 18.0, h: 18.0 }) { mut c => bloodcast.look.icon(mut c, .Search, t.muted) }
@@ -342,17 +347,20 @@ pub fn draw(s: State, now_ns: u64, mut v: ui.View<Msg>) {
             }
             v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line) }) })
             v.col("body", ui.Box { h: .Fixed(BODY + PAD * 2.0), pad: ui.Insets.all(PAD) }) { mut v =>
-                v.on_input_masked(ui.InputMask.of(.Wheel)) { move e => match e.kind { .Wheel { dy, .. } => .Send(.Scroll(if dy > 0.0 { 1 } else { -1 })), _ => .Pass } }
                 if s.rows.is_empty() && s.detail.is_empty() {
                     hint(mut v, s, t, BODY)
                 } else if s.detail.is_empty() {
                     if s.page == "cpu" && s.cpu_trace.len() > 1 { trace(mut v, s, t); list(mut v, s, t, BODY - 90.0) } else { list(mut v, s, t, BODY) }
                 } else {
                     let above: f32 = if s.rows.is_empty() { 0.0 } else { ROW + 6.0 }
-                    if !s.rows.is_empty() { row(mut v, s.rows[0], 0, t); v.spacer("sp", .Fill, .Fixed(6.0)) }
+                    if !s.rows.is_empty() { row(mut v, s.rows[0], 0, false, t); v.spacer("sp", .Fill, .Fixed(6.0)) }
                     text_pane(mut v, s, t, BODY - above)
                 }
             }
+            // Both attach to the container that just closed. Listening to the wheel makes it a target
+            // of its own, so clicks no longer reach the panel behind it.
+            v.on_click(.Refocus)
+            v.on_input_masked(ui.InputMask.of(.Wheel)) { move e => match e.kind { .Wheel { dy, .. } => .Send(.Scroll(dy)), _ => .Pass } }
             footer(mut v, s, t, now_ns)
         }
     }
