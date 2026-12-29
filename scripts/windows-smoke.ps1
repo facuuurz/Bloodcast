@@ -25,6 +25,8 @@ public static class Win {
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] public static extern bool SetSysColors(int n, int[] which, int[] colors);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, int b, string c, uint d);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, string l, uint flags, uint ms, out IntPtr result);
+  [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, uint which, ref uint value, uint size);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern uint PrivateExtractIconsW(string file, int index, int w, int h, IntPtr[] icons, uint[] ids, uint n, uint flags);
 }
 "@
@@ -69,8 +71,8 @@ function Drag([int]$x, [int]$y, [int]$dx, [int]$dy) {
 }
 function Near($a, [int]$x, [int]$y) { [math]::Abs($a.X - $x) -le 2 -and [math]::Abs($a.Y - $y) -le 2 }
 # On a light desktop, the edges of the window and what is around them have to look like the desktop.
-function Test-Clean {
-  $w = Where-Window; $bmp = Screen-Picture; $good = $true
+function Test-Clean($w = (Where-Window)) {
+  $bmp = Screen-Picture; $good = $true
   $points = @(@(3, 3), @(($w.W - 4), 3), @(3, ($w.H - 4)), @(($w.W - 4), ($w.H - 4)),
     @(0, [int]($w.H / 2)), @(($w.W - 1), [int]($w.H / 2)), @([int]($w.W / 2), 0), @(-3, [int]($w.H / 2)), @([int]($w.W / 2), ($w.H + 3)))
   foreach ($p in $points) {
@@ -114,6 +116,19 @@ if ($env:CI) {
   (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep -Seconds 1
 }
 
+# A plain window with the frame pkg/ui asks for, to know that this machine draws it and that
+# the check for a box would notice.
+if ($env:CI) {
+  $f = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = "None"; StartPosition = "Manual"; BackColor = [System.Drawing.Color]::FromArgb(0xF2, 0xF2, 0xF2); ShowInTaskbar = $false; TopMost = $true }
+  $f.SetBounds(200, 200, 400, 300); $f.Show()
+  [uint32]$round = 2; $hr = [Win]::DwmSetWindowAttribute($f.Handle, 33, [ref]$round, 4)
+  foreach ($i in 1..20) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }
+  $r = New-Object Win+R; [void][Win]::GetWindowRect($f.Handle, [ref]$r)
+  Shot "0-frame-of-windows"
+  Check "a window with the frame of Windows 11 is noticed ($hr)" (-not (Test-Clean ([pscustomobject]@{ X = $r.L; Y = $r.T; W = $r.Rt - $r.L; H = $r.B - $r.T; K = 1 })))
+  $f.Close(); [System.Windows.Forms.Application]::DoEvents()
+}
+
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $p = Start-Process $Exe -PassThru
 while (-not (Window) -and $clock.ElapsedMilliseconds -lt 20000) { Start-Sleep -Milliseconds 5 }
@@ -152,7 +167,13 @@ Check "Escape hides it" (-not (Shown))
 Check "the clipboard history was saved" ((Get-Content -Raw (Join-Path $env:BLOODCAST_HOME "clipboard.json")) -match "launcher")
 Start-Process $Exe -ArgumentList "toggle" -Wait; Start-Sleep -Milliseconds 600
 Check "bloodcast toggle shows the running one" (Shown)
-if ($env:CI) { Check "no box around the panel" (Test-Clean) }
+if ($env:CI) {
+  Check "no box around the panel" (Test-Clean)
+  # pkg/ui turns the border of Windows 11 on again when the system colors change.
+  $answer = [IntPtr]::Zero
+  [void][Win]::SendMessageTimeoutW((Window), 0x1A, [IntPtr]::Zero, "ImmersiveColorSet", 2, 3000, [ref]$answer); Start-Sleep -Milliseconds 700
+  Check "nor after the system colors change" (Test-Clean)
+}
 $a = Where-Window
 Drag 600 34 120 60; $b = Where-Window; Shot "13-moved"
 Check "dragging the head moves it" (Near $b ($a.X + 120) ($a.Y + 60))
