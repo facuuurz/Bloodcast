@@ -1,0 +1,204 @@
+/// Settings, history, clipboard and notes, each in a small JSON file a person can read and edit.
+namespace bloodcast.store
+
+@derive(std.Json, Eq)
+pub struct Alias { pub command: str, pub alias: str }
+
+/// What the user decided about one extension. `granted` is compared with what its manifest asks
+/// for, so an update that wants more has to ask again.
+@derive(std.Json, Eq)
+pub struct Decision { pub id: str, pub enabled: bool = false, pub granted: Vec<str> = [] }
+
+@derive(std.Json, Eq)
+pub struct Settings {
+    pub theme: str = "dark"
+    pub shortcut: str = "alt+space"
+    pub clipboard_limit: u64 = 200
+    pub autostart: bool = false
+    pub hide_on_blur: bool = true
+    pub disabled: Vec<str> = []
+    pub aliases: Vec<Alias> = []
+    pub extensions: Vec<Decision> = []
+}
+
+@derive(std.Json, Eq)
+pub struct Use { pub id: str, pub count: u64 = 0, pub last: i64 = 0 }
+
+@derive(std.Json, Eq)
+pub struct History { pub uses: Vec<Use> = [], pub queries: Vec<str> = [] }
+
+@derive(std.Json, Eq)
+pub struct Clip { pub id: u64, pub text: str, pub at: i64, pub pinned: bool = false }
+
+@derive(std.Json, Eq)
+pub struct Clips { pub items: Vec<Clip> = [], pub next: u64 = 1 }
+
+@derive(std.Json, Eq)
+pub struct Note { pub id: u64, pub text: str, pub at: i64 }
+
+@derive(std.Json, Eq)
+pub struct Notes { pub items: Vec<Note> = [], pub next: u64 = 1 }
+
+/// Reads `path`, or `fallback` when there is no file. A file that does not parse is kept beside
+/// the new one as `<name>.bad` instead of being overwritten.
+pub fn load<T: std.Json>(path: str, move fallback: T) -> T needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return fallback }
+    std.json.decode<T>(text) catch {
+        _ => {
+            std.sys.Fs.rename(path, "$path.bad") catch { std.sys.IoError {} => {} }
+            fallback
+        }
+    }
+}
+
+/// Writes through a temporary file, so a crash never leaves half a file.
+pub fn save<T: std.Json>(path: str, value: T) -> bool needs { std.sys.Fs } {
+    let raw = std.json.encode(value)
+    let text = std.json.format_pretty(raw) catch { _ => raw }
+    std.sys.Fs.write_atomic(path, text) catch { _ => return false }
+    true
+}
+
+/// Makes a folder only its owner can enter: clipboard history is private.
+pub fn private_dir(path: str) needs { std.sys.Fs } {
+    if std.sys.Fs.exists(path) ?? false { return }
+    if (try std.path.parent(path)).ok() is .Some(up) { std.sys.Fs.make_dir_all(up) catch { _ => return } }
+    std.sys.Fs.create_dir_mode(path, 0o700) catch { _ => return }
+}
+
+/// Counts a use, for ranking.
+pub fn History.note(mut h: History, id: str, now_s: i64) {
+    for u in mut h.uses {
+        if u.id == id { u.count += 1; u.last = now_s; return }
+    }
+    h.uses.push(Use { id: id.clone(), count: 1, last: now_s })
+}
+
+/// Remembers a query, newest first, without repeats.
+pub fn History.asked(mut h: History, q: str) {
+    let t = q.trim()
+    if t.len() < 2 || t.len() > 400 { return }
+    let keep: Vec<str> = [t.clone()]
+    for x in h.queries { if x != t && keep.len() < 100 { keep.push(x.clone()) } }
+    h.queries = keep
+}
+
+/// Adds up to about 60 points for things used often and lately; halves every three days.
+pub fn History.boost(h: History, id: str, now_s: i64) -> i64 {
+    for u in h.uses {
+        if u.id != id { continue }
+        let age = std.num.max(now_s - u.last, 0) / 259_200
+        let base: i64 = std.num.min(u.count, 12).to_i64() * 5
+        return if age >= 6 { 1 } else { std.num.max(base / (1i64 << age), 1i64) }
+    }
+    0
+}
+
+/// Most recently used ids first.
+pub fn History.recent(h: History, n: u64) -> Vec<str> {
+    let order: Vec<u64> = []
+    for i in 0..h.uses.len() { order.push(i) }
+    order.sort_by { a, b => h.uses[b].last.cmp(h.uses[a].last) }
+    let out: Vec<str> = []
+    for i in 0..std.num.min(n, order.len()) { out.push(h.uses[order[i]].id.clone()) }
+    out
+}
+
+pub const CLIP_MAX_BYTES: u64 = 65_536
+
+/// Records `text` as the newest entry. Copying something already present moves it to the top and
+/// keeps its pin. Pinned entries do not count against `limit`.
+pub fn Clips.add(mut c: Clips, text: str, now_s: i64, limit: u64) -> bool {
+    if text.trim().is_empty() || text.len() > CLIP_MAX_BYTES { return false }
+    if c.items.len() > 0 && c.items[0].text == text { return false }
+    let entry = Clip { id: c.next, text: text.clone(), at: now_s }
+    for x in c.items { if x.text == text { entry.pinned = x.pinned; entry.id = x.id } }
+    let rest: Vec<Clip> = []
+    let loose: u64 = if entry.pinned { 0 } else { 1 }
+    for x in c.items {
+        if x.text == text { continue }
+        if !x.pinned { loose += 1; if loose > limit { continue } }
+        rest.push(x.clone())
+    }
+    if entry.id == c.next { c.next += 1 }
+    let out: Vec<Clip> = [entry]
+    out.append_move(move rest)
+    c.items = out
+    true
+}
+
+pub fn Clips.trim_to(mut c: Clips, limit: u64) {
+    let loose: u64 = 0
+    let out: Vec<Clip> = []
+    for x in c.items {
+        if !x.pinned { loose += 1; if loose > limit { continue } }
+        out.push(x.clone())
+    }
+    c.items = out
+}
+
+pub fn Clips.find(c: Clips, id: u64) -> Option<u64> {
+    for i in 0..c.items.len() { if c.items[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// What kind of thing an entry is, for its icon and its Ctrl+Enter action.
+@derive(Copy, Eq, Show)
+pub enum ClipKind { Text, Path, Link, Color }
+
+pub fn kind_of(text: str) -> ClipKind {
+    let t = text.trim()
+    if t.contains("\n") || t.len() > 2048 { return .Text }
+    if t.starts_with("https://") || t.starts_with("http://") { return .Link }
+    if t.starts_with("#") && bloodcast.color.parse(t) is .Some(_) { return .Color }
+    if t.starts_with("file://") || (t.starts_with("/") && t.len() > 1 && !t.starts_with("//")) || t.starts_with("~/") { return .Path }
+    if t.len() > 3 && t.byte(1) == ':' && (t.byte(2) == '\\' || t.byte(2) == '/') { return .Path }
+    .Text
+}
+
+test "settings survive a round trip and tolerate old or edited files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d")?
+        let s = Settings { theme: "light", extensions: [Decision { id: "x", enabled: true, granted: ["clipboard.read"] }] }
+        assert save("/d/s.json", s)
+        assert load("/d/s.json", Settings {}) == s
+        std.sys.write_text("/d/s.json", "{\"theme\": \"blood\", \"future\": [1, {}]}")?
+        let old = load("/d/s.json", Settings {})
+        assert old.theme == "blood" && old.clipboard_limit == 200
+        std.sys.write_text("/d/s.json", "{broken")?
+        assert load("/d/s.json", Settings {}) == Settings {}
+        assert std.sys.Fs.read_text("/d/s.json.bad")? == "{broken"
+        assert load("/none", Settings {}).shortcut == "alt+space"
+    }
+}
+
+test "clipboard history: order, repeats, pins and limits" {
+    let c = Clips {}
+    for i in 0..5u64 { let _ = c.add("t$i", i.to_i64(), 3) }
+    assert c.items.len() == 3 && c.items[0].text == "t4"
+    c.items[2].pinned = true
+    let _ = c.add("t5", 9, 3)
+    let _ = c.add("t6", 9, 3)
+    assert c.items.len() == 4 && c.items[3].text == "t2"
+    let id = c.items[3].id
+    assert c.add("t2", 10, 3) && c.items[0].pinned && c.items[0].id == id && c.items.len() == 4
+    assert !c.add("t2", 11, 3) && !c.add("  ", 11, 3)
+    assert !c.add(std.text.repeat("x", CLIP_MAX_BYTES + 1), 11, 3)
+}
+
+test "clipboard kinds" {
+    assert kind_of("/home/u/a.txt") is .Path && kind_of("C:\\x\\y") is .Path && kind_of("file:///a") is .Path
+    assert kind_of("https://blood-lang.org") is .Link && kind_of("#ff0000") is .Color && kind_of("hello / there") is .Text
+}
+
+test "history ranks frequent and recent use" {
+    let h = History {}
+    h.note("a", 0)
+    h.note("b", 1000)
+    h.note("b", 2000)
+    assert h.boost("b", 2000) > h.boost("a", 2000) && h.boost("zzz", 0) == 0
+    assert h.boost("b", 2000 + 86400 * 30) == 1
+    assert h.recent(5) == ["b", "a"]
+    h.asked("one"); h.asked("two"); h.asked("one")
+    assert h.queries == ["one", "two"]
+}

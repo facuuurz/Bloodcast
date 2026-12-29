@@ -1,0 +1,275 @@
+/// Runs an extension command inside a Lua interpreter written in Blood.
+///
+/// The interpreter has no files, network, processes or clock of its own. The only way out is the
+/// functions in `Gate`, and each one checks the permission the user granted before it acts, so an
+/// extension cannot reach anything it did not ask for in its manifest.
+namespace bloodcast.ext
+
+/// Everything a run needs, sent whole to a worker thread.
+pub struct Call {
+    pub source: str
+    pub function: str
+    pub args: Vec<str>
+    pub granted: Vec<str>
+    pub home: str
+    pub clipboard: str
+    pub now_s: i64
+}
+
+/// The functions extensions can call.
+priv const API: [str; 6] = ["clipboard_read", "http_get", "read_file", "now", "json_decode", "url_encode"]
+
+/// Three seconds of work at most, far less than a frame for ordinary commands.
+priv const LIMITS: lua.Limits = lua.Limits { max_steps: 20_000_000, max_depth: 120, max_tables: 100_000, max_mem_bytes: 33_554_432 }
+
+priv const MAX_BODY: u64 = 2_097_152
+
+priv fn has(granted: [str], p: str) -> bool {
+    for g in granted { if g == p { return true } }
+    false
+}
+
+priv fn text_arg(args: [lua.Value], i: u64, name: str) -> str fails { lua.Error } {
+    if i < args.len() { if args[i].to_str() is .Some(s) { return s } }
+    fail lua.Error.host("$name expects text")
+}
+
+/// `true` when `path` is inside a folder granted with `files.read:`. Works on the resolved path,
+/// so neither `..` nor a symbolic link leads out.
+priv fn may_read(granted: [str], home: str, path: str) -> bool needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(path) catch { _ => return false }
+    for g in granted {
+        if !g.starts_with("files.read:") { continue }
+        let want: str = g[11..g.len()].clone()
+        let dir = if want.starts_with("~/") { "$home/${want[2..want.len()]}" } else { want }
+        let root = std.sys.Fs.resolve(dir) catch { _ => continue }
+        if real == root || real.starts_with("$root/") { return true }
+    }
+    false
+}
+
+/// Only plain `https://host/...` addresses on a granted host.
+pub fn host_of(url: str) -> Option<str> {
+    if !url.starts_with("https://") { return .None }
+    let rest: str = url[8..url.len()].clone()
+    let end = rest.len()
+    for i in 0..rest.len() { let c = rest.byte(i); if c == '/' || c == '?' || c == '#' || c == '\\' { end = i; break } }
+    let host: str = rest[0..end].clone()
+    if host.is_empty() || host.contains("@") || host.contains(":") { return .None }
+    .Some(std.text.lower(host))
+}
+
+priv fn to_lua(v: std.json.Value) -> lua.Value {
+    match v {
+        .Null => .Nil
+        .Bool(b) => .Bool(b)
+        .Number(n) => .Num(std.num.parse_f64(n.text) ?? 0.0)
+        .Str(s) => lua.Value.from_str(s)
+        .List(items) => {
+            let out: Vec<lua.Entry> = []
+            for i in 0..items.len() { out.push(lua.Entry { key: .Num((i + 1).to_f64()), value: to_lua(items[i]) }) }
+            .Table(out)
+        }
+        .Object { keys, values } => {
+            let out: Vec<lua.Entry> = []
+            for i in 0..keys.len() { out.push(lua.Entry { key: lua.Value.from_str(keys[i]), value: to_lua(values[i]) }) }
+            .Table(out)
+        }
+    }
+}
+
+pub layer Gate(granted: [str], home: str, clipboard: str, now_s: i64): lua.Host needs { std.sys.Fs, http.Client } {
+    fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } {
+        match name {
+            "clipboard_read" => {
+                if !has(granted, "clipboard.read") { fail lua.Error.host("permission clipboard.read was not granted") }
+                [lua.Value.from_str(clipboard)]
+            }
+            "http_get" => {
+                let url = text_arg(args, 0, "http_get")?
+                let .Some(h) = host_of(url) else { fail lua.Error.host("http_get only accepts https:// addresses") }
+                if !has(granted, "net:$h") { fail lua.Error.host("permission net:$h was not granted") }
+                let req = http.ClientRequest.get(url).with_max_response_bytes(MAX_BODY).with_timeout(http.ClientTimeout { total_ms: 10_000 }).with_header("user-agent", "Bloodcast") catch { _ => fail lua.Error.host("bad request") }
+                let r = http.Client.execute(req) catch { e => fail lua.Error.host("request failed: $e") }
+                [lua.Value.from_str(std.text.from_utf8_lossy(r.body)), .Num(r.status.to_f64())]
+            }
+            "read_file" => {
+                let p = text_arg(args, 0, "read_file")?
+                let path = if p.starts_with("~/") { "$home/${p[2..p.len()]}" } else { p }
+                if !may_read(granted, home, path) { fail lua.Error.host("no permission to read $path") }
+                let st = std.sys.Fs.stat(path) catch { _ => fail lua.Error.host("cannot read $path") }
+                if st.len > MAX_BODY { fail lua.Error.host("$path is larger than 2 MB") }
+                let t = std.sys.Fs.read_text(path) catch { _ => fail lua.Error.host("cannot read $path") }
+                [lua.Value.from_str(t)]
+            }
+            "now" => [.Num(now_s.to_f64())]
+            "json_decode" => {
+                let t = text_arg(args, 0, "json_decode")?
+                let v = std.json.decode<std.json.Value>(t) catch { _ => fail lua.Error.host("json_decode: not valid JSON") }
+                [to_lua(v)]
+            }
+            "url_encode" => {
+                let out = ""
+                std.url.encode_component(mut out, text_arg(args, 0, "url_encode")?)
+                [lua.Value.from_str(out)]
+            }
+            _ => fail lua.Error.host("unknown function $name")
+        }
+    }
+    fn print(_line: str) {}
+}
+
+priv fn field(v: lua.Value, name: str) -> str {
+    let .Some(x) = v.get_view(name) else { return "" }
+    scalar(x)
+}
+
+priv fn scalar(x: lua.Value) -> str {
+    match x {
+        .Num(n) => bloodcast.calc.plain(n)
+        .Bool(b) => if b { "true" } else { "false" }
+        .Str(_) => x.to_str() ?? ""
+        _ => ""
+    }
+}
+
+priv fn row_of(v: lua.Value, granted: [str]) -> bloodcast.Row {
+    if !(v is .Table(_)) { let s = scalar(v); return bloodcast.Row { icon: .Puzzle, tint: .Purple, title: s.clone(), verb: "Copy", act: .Copy(s) } }
+    let title = field(v, "title")
+    let copy = field(v, "copy")
+    let r = bloodcast.Row { icon: .Puzzle, tint: .Purple, title: bloodcast.one_line(title, 300), sub: bloodcast.one_line(field(v, "subtitle"), 300), tag: bloodcast.one_line(field(v, "tag"), 40) }
+    let url = field(v, "open")
+    let link = has(granted, "open") && (url.starts_with("https://") || url.starts_with("http://"))
+    if link {
+        r.verb = "Open Link"
+        r.act = .OpenPath(url)
+        r.alt_verb = "Copy"
+        r.alt = .Copy(if copy.is_empty() { title } else { copy })
+    } else {
+        r.verb = "Copy"
+        r.act = .Copy(if copy.is_empty() { title } else { copy })
+    }
+    r
+}
+
+/// Text becomes a page of text, a table with `items` or a plain list becomes rows, and any other
+/// table becomes one row per field.
+pub fn shape(v: lua.Value, granted: [str]) -> bloodcast.Output {
+    match v {
+        .Nil => bloodcast.Output.hint_only("Done")
+        .Table(entries) => {
+            let out = bloodcast.Output { detail: field(v, "text"), hint: field(v, "hint") }
+            let list = v.get_view("items") ?? v
+            if list is .Table(items) {
+                for i in 0..std.num.min(items.len(), 200) {
+                    if items[i].key is .Num(_) { out.rows.push(row_of(items[i].value, granted)) }
+                }
+            }
+            if out.rows.is_empty() && out.detail.is_empty() && out.hint.is_empty() {
+                for e in entries {
+                    let k = scalar(e.key)
+                    let val = scalar(e.value)
+                    if !k.is_empty() { out.rows.push(bloodcast.value_row(.Puzzle, .Purple, k, val)) }
+                }
+            }
+            if out.rows.is_empty() && out.detail.is_empty() && out.hint.is_empty() { out.hint = "No results" }
+            out
+        }
+        _ => bloodcast.Output.text(scalar(v))
+    }
+}
+
+priv fn execute(c: Call) -> lua.Value needs { lua.Host } fails { lua.Error } {
+    let vm = lua.Vm.with_limits(LIMITS)?
+    for f in API { vm.register_fn(f)? }
+    let _ = vm.eval_with_host(c.source)?
+    let args: Vec<lua.Value> = []
+    for a in c.args { args.push(lua.Value.from_str(a)) }
+    vm.call_with_host(c.function, args)?
+}
+
+/// Runs one command to completion. Errors come back as text, never as a crash.
+pub fn run(c: Call) -> bloodcast.Output needs { std.sys.Fs, http.Client } {
+    let v = provide { Gate(c.granted, c.home, c.clipboard, c.now_s) } {
+        execute(c) catch { e => return bloodcast.Output.text("The extension stopped\n\n${e.message}") }
+    }
+    shape(v, c.granted)
+}
+
+priv fn call(source: str, granted: Vec<str>, arg: str) -> Call {
+    Call { source: source.clone(), function: "f", args: [arg.clone()], granted: granted.clone(), home: "/home/u", clipboard: "secret", now_s: 100 }
+}
+
+priv fn attempt(source: str, granted: Vec<str>) -> str needs { std.sys.Fs, http.Client } {
+    let o = run(call(source, granted, ""))
+    if o.detail.is_empty() && o.rows.len() > 0 { o.rows[0].title.clone() } else { o.detail }
+}
+
+test "permissions are enforced where the work happens" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("/home/u/Notes")?
+        std.sys.write_text("/home/u/Notes/a.txt", "note")?
+        std.sys.write_text("/home/u/key", "private")?
+        http.ClientStubCtrl.on_get("/x", 200, "body")
+        assert attempt("function f() return clipboard_read() end", []).contains("clipboard.read was not granted")
+        assert attempt("function f() return clipboard_read() end", ["clipboard.read"]) == "secret"
+        assert attempt("function f() return http_get('https://api.x.com/x') end", []).contains("net:api.x.com was not granted")
+        assert attempt("function f() return http_get('https://api.x.com/x') end", ["net:api.x.com"]) == "body"
+        assert attempt("function f() return http_get('https://evil.com/x') end", ["net:api.x.com"]).contains("not granted")
+        assert attempt("function f() return http_get('https://api.x.com@evil.com/x') end", ["net:api.x.com"]).contains("only accepts")
+        assert attempt("function f() return http_get('http://api.x.com/x') end", ["net:api.x.com"]).contains("only accepts")
+        assert attempt("function f() return read_file('~/Notes/a.txt') end", ["files.read:~/Notes"]) == "note"
+        assert attempt("function f() return read_file('~/key') end", ["files.read:~/Notes"]).contains("no permission")
+        assert attempt("function f() return read_file('~/Notes/../key') end", ["files.read:~/Notes"]).contains("no permission")
+        assert attempt("function f() return read_file('~/Notes/a.txt') end", []).contains("no permission")
+    }
+}
+
+test "there is no way out of the interpreter" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        for g in ["os", "io", "require", "loadstring", "dofile", "debug", "package"] {
+            assert attempt("function f() return type($g) end", []) == "nil"
+        }
+        assert attempt("function f() while true do end end", []).contains("The extension stopped")
+        assert attempt("function f() local s = 'x' while true do s = s .. s end end", []).contains("The extension stopped")
+        assert attempt("function f() return f() + 1 end", []).contains("The extension stopped")
+        assert attempt("function f( return end", []).contains("The extension stopped")
+    }
+}
+
+test "results take three shapes" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        let list = run(call("function f(x) return {items = {{title = x, open = 'https://a.b'}, 'two'}} end", ["open"], "one"))
+        assert list.rows.len() == 2 && list.rows[0].act == .OpenPath("https://a.b") && list.rows[1].act == .Copy("two")
+        let shut = run(call("function f(x) return {items = {{title = x, open = 'file:///etc/passwd'}}} end", ["open"], "one"))
+        assert shut.rows[0].act == .Copy("one")
+        let denied = run(call("function f(x) return {items = {{title = x, open = 'https://a.b'}}} end", [], "one"))
+        assert denied.rows[0].act == .Copy("one")
+        let fields = run(call("function f() return {name = 'Ada'} end", [], ""))
+        assert fields.rows[0].title == "Ada" && fields.rows[0].sub == "name"
+        assert run(call("function f() return 'text' end", [], "")).detail == "text"
+    }
+}
+
+test "the bundled extensions run" {
+    provide { std.sys.SystemFs } {
+        let all = scan("extensions")
+        if all.is_empty() { return }
+        for e in all { assert e.problem == "" }
+    }
+    let src = provide { std.sys.SystemFs } { std.sys.Fs.read_text("extensions/text-tools/main.lua") ?? "" }
+    let gh = provide { std.sys.SystemFs } { std.sys.Fs.read_text("extensions/github/main.lua") ?? "" }
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        let c = call(src, ["clipboard.read"], "hola Mundo cruel")
+        c.function = "change_case"
+        let o = run(c)
+        assert o.rows.len() == 6 && o.rows[3].title == "holaMundoCruel" && o.rows[5].title == "hola-mundo-cruel"
+        c.function = "count"
+        assert run(c).rows[0].title == "3"
+        http.ClientStubCtrl.on_get("/search/repositories", 200, "{\"items\":[{\"full_name\":\"anomalyco/blood\",\"description\":null,\"stargazers_count\":7,\"html_url\":\"https://github.com/anomalyco/blood\"}]}")
+        let g = call(gh, ["net:api.github.com", "open"], "blood")
+        g.function = "search_repos"
+        let r = run(g)
+        assert r.rows.len() == 1 && r.rows[0].title == "anomalyco/blood" && r.rows[0].tag == "★ 7"
+    }
+}

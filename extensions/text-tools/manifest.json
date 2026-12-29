@@ -1,0 +1,24 @@
+{
+  "id": "text-tools",
+  "title": "Text Tools",
+  "description": "Change the case of text, count words and make slugs.",
+  "author": "Bloodcast",
+  "version": "1.0.0",
+  "permissions": ["clipboard.read"],
+  "commands": [
+    {
+      "id": "change-case",
+      "title": "Change Case",
+      "subtitle": "Typed text, or the clipboard",
+      "keywords": "upper lower title slug snake camel",
+      "arguments": [{ "name": "text", "required": false }]
+    },
+    {
+      "id": "count",
+      "title": "Count Words",
+      "subtitle": "Typed text, or the clipboard",
+      "keywords": "characters lines length",
+      "arguments": [{ "name": "text", "required": false }]
+    }
+  ]
+}

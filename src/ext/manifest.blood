@@ -1,0 +1,176 @@
+/// Extension manifests: what an extension is called, what it offers and what it asks for.
+namespace bloodcast.ext
+
+@derive(std.Json, Eq)
+pub struct Argument { pub name: str, pub placeholder: str = "", pub required: bool = true }
+
+@derive(std.Json, Eq)
+pub struct Command {
+    pub id: str
+    pub title: str
+    pub subtitle: str = ""
+    pub icon: str = "puzzle"
+    pub keywords: str = ""
+    pub arguments: Vec<Argument> = []
+    /// The Lua function to call. Defaults to `id` with dashes as underscores.
+    pub function: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct Manifest {
+    pub id: str
+    pub title: str
+    pub description: str = ""
+    pub author: str = ""
+    pub version: str = "0.0.0"
+    pub permissions: Vec<str> = []
+    pub commands: Vec<Command> = []
+}
+
+/// A folder with a manifest that parsed, or the reason it did not.
+pub struct Extension {
+    pub dir: str
+    pub manifest: Manifest
+    pub problem: str = ""
+}
+
+priv fn plain_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 64 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+/// A permission Bloodcast knows. Anything else makes the whole manifest invalid, so a typo or a
+/// permission from a newer version is never silently ignored.
+pub fn known_permission(p: str) -> bool {
+    if p == "clipboard.read" || p == "open" { return true }
+    if p.starts_with("net:") {
+        let host: str = p[4..p.len()].clone()
+        return host.contains(".") && !host.contains("*") && !host.contains("/") && !host.contains("@") && !host.contains(":") && !host.contains(" ")
+    }
+    if p.starts_with("files.read:") {
+        let dir: str = p[11..p.len()].clone()
+        return (dir.starts_with("~/") || dir.starts_with("/")) && !dir.contains("..") && dir.len() > 2
+    }
+    false
+}
+
+/// What a permission means, for the consent page.
+pub fn explain(p: str) -> str {
+    if p == "clipboard.read" { return "Read the text on your clipboard" }
+    if p == "open" { return "Offer links that open in your browser" }
+    if p.starts_with("net:") { return "Fetch pages from ${p[4..p.len()]} over HTTPS" }
+    if p.starts_with("files.read:") { return "Read files inside ${p[11..p.len()]}" }
+    p.clone()
+}
+
+pub fn Manifest.check(m: Manifest) -> str {
+    if !plain_id(m.id) { return "id must be lowercase letters, digits and dashes" }
+    if m.title.is_empty() { return "title is missing" }
+    if m.commands.is_empty() { return "it declares no commands" }
+    for p in m.permissions { if !known_permission(p) { return "unknown permission $p" } }
+    for i in 0..m.commands.len() {
+        if !plain_id(m.commands[i].id) { return "command id ${m.commands[i].id} is not valid" }
+        for j in 0..i { if m.commands[j].id == m.commands[i].id { return "command ${m.commands[i].id} is declared twice" } }
+    }
+    ""
+}
+
+pub fn Command.function_name(c: Command) -> str {
+    if c.function.is_empty() { c.id.replace("-", "_") } else { c.function.clone() }
+}
+
+/// `<user> <repo>`, for the search field.
+pub fn Command.usage(c: Command) -> str {
+    let out = ""
+    for a in c.arguments {
+        if !out.is_empty() { out.push("  ") }
+        let label = if a.placeholder.is_empty() { a.name.clone() } else { a.placeholder.clone() }
+        out.push(if a.required { "<$label>" } else { "[$label]" })
+    }
+    out
+}
+
+/// Splits what was typed into arguments. Quotes group words and the last argument takes the rest.
+/// Fails with the name of the first required argument that is missing.
+pub fn Command.bind(c: Command, typed: str) -> Vec<str> fails { Missing } {
+    let out: Vec<str> = []
+    let rest = typed.trim()
+    for i in 0..c.arguments.len() {
+        rest = rest.trim()
+        if rest.is_empty() {
+            if c.arguments[i].required { fail Missing { name: c.arguments[i].name.clone() } }
+            out.push("")
+            continue
+        }
+        if i + 1 == c.arguments.len() { out.push(rest.clone()); break }
+        let quoted = rest.byte(0) == '"'
+        let from: u64 = if quoted { 1 } else { 0 }
+        let to = rest.find_from(if quoted { "\"" } else { " " }, from) ?? rest.len()
+        out.push(rest[from..to].clone())
+        let next: str = rest[std.num.min(to + 1, rest.len())..rest.len()].clone()
+        rest = next
+    }
+    out
+}
+
+@derive(Eq, Show)
+pub struct Missing { pub name: str }
+
+/// Reads every folder in `root`. A bad manifest is reported, not hidden.
+pub fn scan(root: str) -> Vec<Extension> needs { std.sys.Fs } {
+    let out: Vec<Extension> = []
+    let dirs = std.sys.Fs.list(root) catch { _ => return out }
+    for d in dirs {
+        if !(d.kind is .Dir) || d.name.starts_with(".") { continue }
+        let dir = "$root/${d.name}"
+        let blank = Manifest { id: d.name.clone(), title: d.name.clone() }
+        let text = std.sys.Fs.read_text("$dir/manifest.json") catch {
+            _ => { out.push(Extension { dir, manifest: blank, problem: "manifest.json is missing" }); continue }
+        }
+        let m = std.json.decode<Manifest>(text) catch {
+            e => { out.push(Extension { dir, manifest: blank, problem: "manifest.json: ${e.format()}" }); continue }
+        }
+        let problem = m.check()
+        if problem.is_empty() && m.id != d.name { problem = "the folder must be named ${m.id}" }
+        out.push(Extension { dir, manifest: m, problem })
+    }
+    out.sort_by { a, b => a.manifest.title.cmp(b.manifest.title) }
+    out
+}
+
+/// Whether the user approved everything the manifest asks for now.
+pub fn Manifest.approved(m: Manifest, d: bloodcast.store.Decision) -> bool {
+    for p in m.permissions { if !d.granted.contains(p) { return false } }
+    true
+}
+
+test "manifests are validated" {
+    let m = Manifest { id: "ok", title: "Ok", permissions: ["net:api.github.com", "files.read:~/Notes"], commands: [Command { id: "a", title: "A" }] }
+    assert m.check() == ""
+    assert Manifest { permissions: ["net:*"], ..m.clone() }.check().contains("unknown permission")
+    assert Manifest { permissions: ["files.read:/../etc"], ..m.clone() }.check().contains("unknown")
+    assert Manifest { permissions: ["everything"], ..m.clone() }.check().contains("unknown")
+    assert Manifest { id: "../x", ..m.clone() }.check().contains("lowercase")
+    assert Manifest { commands: [], ..m.clone() }.check().contains("no commands")
+}
+
+test "an update that asks for more needs approval again" {
+    let m = Manifest { id: "x", title: "X", permissions: ["open"], commands: [Command { id: "a", title: "A" }] }
+    let d = bloodcast.store.Decision { id: "x", enabled: true, granted: ["open"] }
+    assert m.approved(d)
+    m.permissions.push("clipboard.read")
+    assert !m.approved(d)
+}
+
+test "arguments bind from typed text" {
+    let c = Command { id: "a", title: "A", arguments: [Argument { name: "user" }, Argument { name: "text", required: false }] }
+    assert c.bind("ada hello there")? == ["ada", "hello there"]
+    assert c.bind("\"ada l\" hi")? == ["ada l", "hi"]
+    assert c.bind("ada")? == ["ada", ""]
+    assert (try c.bind(" ")).err() == .Some(Missing { name: "user" })
+    assert c.usage() == "<user>  [text]"
+}
