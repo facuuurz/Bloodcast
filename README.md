@@ -19,7 +19,7 @@ No Electron, no browser engine, no bundled runtime: one 5.3 MB program that uses
 
 ## Get it
 
-Download the archive for your system from the [releases](../../releases), unpack it and run `bloodcast`. It starts hidden: press **Alt+Space**.
+Download the archive for your system from the [releases](../../releases), or from the artifacts of the latest [Actions run](../../actions), unpack it and run `bloodcast`. It starts hidden: press **Alt+Space**.
 
 * **Windows 10 and 11, x86-64.** The program is not signed, so SmartScreen may ask you to confirm the first start.
 * **Linux, x86-64, X11.** Needs glibc 2.38 or newer and a Vulkan driver. On Wayland, bind a key to `bloodcast toggle` in your compositor. See [limitations](docs/LIMITATIONS.md).
