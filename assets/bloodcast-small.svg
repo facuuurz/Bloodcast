@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
   <title>Bloodcast, for 16 to 32 pixels</title>
   <!-- The same idea on even coordinates, so edges stay on whole pixels at 16, 24 and 32. No cursor. -->
-  <rect width="16" height="16" rx="3.6" fill="#fdeee9"/>
-  <path fill="#c5182f" d="M4 3 H12 A2.5 2.5 0 0 1 12 8 V12.5 A1 1 0 0 1 10 12.5 V8 H6 V9.5 A1 1 0 0 1 4 9.5 V8 A2.5 2.5 0 0 1 4 3 Z"/>
+  <rect width="16" height="16" rx="3.6" fill="#33101a"/>
+  <path fill="#ff4a5a" d="M4 3 H12 A2.5 2.5 0 0 1 12 8 V12.5 A1 1 0 0 1 10 12.5 V8 H6 V9.5 A1 1 0 0 1 4 9.5 V8 A2.5 2.5 0 0 1 4 3 Z"/>
 </svg>
