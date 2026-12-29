@@ -1,6 +1,6 @@
 # Architecture
 
-About 5,500 lines of Blood, tests included, and no C. Everything outside the program (files, clock, network, processes, the window) is a Blood *service*, so the tests swap each one for a stand-in held in memory.
+About 6,200 lines of Blood, tests included, and no C. Everything outside the program (files, clock, network, processes, the window) is a Blood *service*, so the tests swap each one for a stand-in held in memory.
 
 ```
 main.blood            the window, the shortcut, the loop, the command line
@@ -41,6 +41,20 @@ Every slow request carries a number. When its answer arrives and you have alread
 * A hidden window draws nothing. An animation left running in a hidden window never settles, which cost 772 wakes per second before it was found. Now it is 5 or 6, all from `pkg/ui`.
 * The file index is built the first time you open a file command, and again when it is over five minutes old.
 
+## The window
+
+The window is 30 points larger than the panel on each side, and that margin is transparent: it holds the shadow the panel draws. Nothing else may draw around it.
+
+* **Windows 11** rounds, outlines and shades every panel that `pkg/ui` opens. `bloodcast.win.plain_frame` turns that off. `pkg/ui` turns it on again when the system colors change, so the loop repeats the call while the window is open.
+* **X11 with a compositor.** Two hints say that the margin is only shadow: `_GTK_FRAME_EXTENTS`, which picom's sample settings, GNOME and KDE know, and `_COMPTON_SHADOW`, which picom reads from the frame the window manager adds. Without them picom shades the larger window.
+* **X11 without a compositor.** Transparent pixels are black there, so the window is cut to the rounded panel with the Shape extension, and the shadow and the fade are left out. This is decided each time the window opens.
+
+The shadow fades out before the margin ends. A wider one is cut in a straight line that looks like a box.
+
+**Dragging.** The head and the foot report a drag. On Windows the system moves the window, as if it had a title bar. On X11 the window follows the pointer, read through Bloodcast's own connection. The usual request to the window manager, `_NET_WM_MOVERESIZE`, does nothing here: the pressed button belongs to the connection of `pkg/ui`, and the window manager cannot take it over. While dragging, losing the keyboard does not hide the window.
+
+The place is saved when the button is let go. It is used the next time only if the top bar is still on a display. Otherwise the window goes back to the middle.
+
 ## The file index
 
 All paths live in one text buffer with a table of offsets, relative to the home folder. A search scores each path without allocating. A match in the file name counts more than one in its folders. The walk is breadth first, skips hidden and generated folders, and stops at 300,000 entries.
@@ -56,7 +70,7 @@ Each typed word must match. A word that starts a word of the title counts most, 
 | Windows | `%APPDATA%\Bloodcast` | the same folder |
 | Linux | `~/.config/bloodcast` | `~/.local/share/bloodcast` |
 
-`settings.json`, `history.json`, `clipboard.json` and `notes.json` are formatted JSON. They are written through a temporary file, so a crash never leaves half of one. A file that does not parse is renamed to `.bad` and never overwritten. On Linux the folders are created for their owner only. Set `BLOODCAST_HOME` to keep everything in one folder.
+`settings.json`, `history.json`, `clipboard.json`, `notes.json` and `window.json`, the place of the window, are formatted JSON. They are written through a temporary file, so a crash never leaves half of one. A file that does not parse is renamed to `.bad` and never overwritten. On Linux the folders are created for their owner only. Set `BLOODCAST_HOME` to keep everything in one folder.
 
 ## Starting other programs
 

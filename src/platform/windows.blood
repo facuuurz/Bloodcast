@@ -42,6 +42,12 @@ pub shareable extern service Win {
     @target(os: "windows")
     priv fn post_message(hwnd: u64, msg: u32, wparam: u64, lparam: i64) -> i32 = "PostMessageW"
     @target(os: "windows")
+    priv fn frame_attribute(hwnd: u64, which: u32, @ptr value: [u32], size: u32) -> i32 = "DwmSetWindowAttribute"
+    @target(os: "windows")
+    priv fn release_capture() -> i32 = "ReleaseCapture"
+    @target(os: "windows")
+    priv fn key_state(key: i32) -> i16 = "GetKeyState"
+    @target(os: "windows")
     priv fn shell_execute(hwnd: u64, @ptr verb: [u16], @ptr file: [u16], params: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
     @target(os: "windows")
     priv fn file_info(@ptr path: [u16], attrs: u32, @ptr mut out: [u8], size: u32, flags: u32) -> u64 = "SHGetFileInfoW"
@@ -100,11 +106,52 @@ pub fn clipboard_mark() -> u32 needs { Win } {
 /// Asks a running Bloodcast to act as if its shortcut was pressed. `false` when none runs.
 pub fn knock() -> bool needs { Win } {
     if std.os.target() is .Windows {
-        let w = Win.find_window(wide("BloodUiWindowClass"), wide("Bloodcast"))
+        let w = own_window()
         // WM_HOTKEY with the id the shortcut is registered under.
         return w != 0 && Win.post_message(w, 0x0312, 1, 0) != 0
     }
     false
+}
+
+/// The launcher's own window, or 0.
+pub fn own_window() -> u64 needs { Win } {
+    if std.os.target() is .Windows { return Win.find_window(wide("BloodUiWindowClass"), wide("Bloodcast")) }
+    0
+}
+
+/// Stops Windows 11 from drawing its border, rounded corners and shadow around the window, which
+/// is larger than the panel. `pkg/ui` asks for them again whenever the system colors change, so
+/// this has to be repeated. Windows 10 has neither attribute and ignores both.
+pub fn plain_frame(hwnd: u64) needs { Win } {
+    if std.os.target() is .Windows {
+        if hwnd == 0 { return }
+        // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND, DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE
+        let _ = Win.frame_attribute(hwnd, 33, [1], 4)
+        let _ = Win.frame_attribute(hwnd, 34, [0xFFFFFFFE], 4)
+    }
+}
+
+/// Lets Windows move the window with the pointer, as if it was held by a title bar. The move runs
+/// when the message loop takes this message, and ends when the button is released.
+pub fn drag_window(hwnd: u64) needs { Win } {
+    if std.os.target() is .Windows {
+        if hwnd == 0 { return }
+        let _ = Win.release_capture()
+        // WM_NCLBUTTONDOWN on HTCAPTION
+        let _ = Win.post_message(hwnd, 0x00A1, 2, 0)
+    }
+}
+
+/// Whether the main mouse button is down, as of the last message taken.
+pub fn button_down() -> bool needs { Win } {
+    if std.os.target() is .Windows { return Win.key_state(1) < 0 }
+    false
+}
+
+/// Tells the interface that the button is up. Windows keeps the real message for itself when it
+/// moves a window.
+pub fn end_drag(hwnd: u64) needs { Win } {
+    if std.os.target() is .Windows { let _ = Win.post_message(hwnd, 0x0202, 0, 0) }
 }
 
 /// Opens a file, folder, URL or shortcut with its default program.

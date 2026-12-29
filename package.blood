@@ -4,6 +4,13 @@ Package {
     version: "0.1.0"
     src: "src"
     entry: "bloodcast.main"
+    windows: Windows {
+        icon: "assets/bloodcast.ico"
+        product: "Bloodcast"
+        description: "Bloodcast launcher"
+        company: "Facundo Ramirez (facuuurz)"
+        copyright: "Copyright (c) 2026 Facundo Ramirez (facuuurz). MIT License."
+    }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
@@ -41,6 +48,9 @@ Package {
             "GetIpAddrTable",
             "GetClipboardSequenceNumber",
             "ShellExecuteW",
+            "DwmSetWindowAttribute",
+            "ReleaseCapture",
+            "GetKeyState",
             "FindWindowW",
             "PostMessageW",
             "SHGetFileInfoW",
@@ -82,11 +92,20 @@ Package {
             "xcb_change_property",
             "xcb_intern_atom",
             "xcb_intern_atom_reply",
+            "xcb_change_window_attributes",
+            "xcb_get_selection_owner",
+            "xcb_get_selection_owner_reply",
+            "xcb_query_pointer",
+            "xcb_query_pointer_reply",
+            "xcb_randr_get_monitors",
+            "xcb_randr_get_monitors_reply",
+            "xcb_shape_rectangles",
+            "xcb_shape_mask",
             "xcb_xfixes_query_version",
             "xcb_xfixes_query_version_reply",
             "xcb_xfixes_select_selection_input",
         ]
-        linux: Link { libs: ["xcb", "xcb-xfixes"] }
-        windows: Link { libs: ["user32", "shell32", "iphlpapi", "gdi32", "ole32", "comctl32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        linux: Link { libs: ["xcb", "xcb-xfixes", "xcb-randr", "xcb-shape"] }
+        windows: Link { libs: ["user32", "shell32", "iphlpapi", "gdi32", "ole32", "comctl32", "dwmapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }
