@@ -38,6 +38,10 @@ pub shareable extern service Win {
     @target(os: "windows")
     priv fn clipboard_sequence() -> u32 = "GetClipboardSequenceNumber"
     @target(os: "windows")
+    priv fn find_window(@ptr class: [u16], @ptr title: [u16]) -> u64 = "FindWindowW"
+    @target(os: "windows")
+    priv fn post_message(hwnd: u64, msg: u32, wparam: u64, lparam: i64) -> i32 = "PostMessageW"
+    @target(os: "windows")
     priv fn shell_execute(hwnd: u64, @ptr verb: [u16], @ptr file: [u16], params: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
 }
 
@@ -69,6 +73,16 @@ priv fn text_at(b: [u8], at: u64, max: u64) -> str {
 pub fn clipboard_mark() -> u32 needs { Win } {
     if std.os.target() is .Windows { return Win.clipboard_sequence() }
     0
+}
+
+/// Asks a running Bloodcast to act as if its shortcut was pressed. `false` when none runs.
+pub fn knock() -> bool needs { Win } {
+    if std.os.target() is .Windows {
+        let w = Win.find_window(wide("BloodUiWindowClass"), wide("Bloodcast"))
+        // WM_HOTKEY with the id the shortcut is registered under.
+        return w != 0 && Win.post_message(w, 0x0312, 1, 0) != 0
+    }
+    false
 }
 
 /// Opens a file, folder, URL or shortcut with its default program.

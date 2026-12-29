@@ -16,6 +16,8 @@ pub enum Msg {
     Toggle
     /// The X11 connection has events.
     X11
+    /// Another `bloodcast` process asked for the window.
+    Knock
     Second
     ClipPoll
     JobPoll
@@ -241,7 +243,7 @@ priv fn footer(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, now_ns:
     let muted = v.style(ui.Style { font: small, color: .Some(t.muted) })
     let strong = v.style(ui.Style { font: small, color: .Some(t.text) })
     v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line) }) })
-    v.row("foot", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+    v.row("foot", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
         let toast = !s.toast.is_empty() && now_ns < s.toast_until
         let drop = v.style(ui.Style { bg: .Some(if toast && s.toast_bad { t.bad } else if toast { ui.Color.from_rgb(0x35a16b, 1.0) } else { t.accent }), radius: 4.0 })
         v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: drop })
@@ -255,16 +257,19 @@ priv fn footer(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, now_ns:
                 cap(mut v, "p2", "P", t)
             }
             if !(r.drop is .None) {
+                if !(r.pin is .None) { v.spacer("g1", .Fixed(6.0), .Fixed(1.0)) }
                 v.text("dl", "Delete", muted)
                 cap(mut v, "d1", "Ctrl", t)
                 cap(mut v, "d2", "D", t)
             }
             if !r.alt_verb.is_empty() {
+                if !(r.pin is .None) || !(r.drop is .None) { v.spacer("g2", .Fixed(6.0), .Fixed(1.0)) }
                 v.text("al", r.alt_verb, muted)
                 cap(mut v, "a1", "Ctrl", t)
                 cap(mut v, "a2", "↵", t)
             }
             if !(r.act is .None) {
+                if !(r.pin is .None) || !(r.drop is .None) || !r.alt_verb.is_empty() { v.spacer("g3", .Fixed(6.0), .Fixed(1.0)) }
                 v.text("rl", r.verb, strong)
                 cap(mut v, "r1", "↵", t)
             }

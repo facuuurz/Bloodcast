@@ -39,6 +39,8 @@ Package {
             "GetIpAddrTable",
             "GetClipboardSequenceNumber",
             "ShellExecuteW",
+            "FindWindowW",
+            "PostMessageW",
             "memcpy",
             "free",
             "xcb_connect",

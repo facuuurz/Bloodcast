@@ -18,6 +18,7 @@ priv fn shell(s: State, now_ns: u64, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.on_close(.Back)
     sh.on_change { info => .Focus(info.focused) }
     if s.desk.link.fd >= 0 { sh.fd(s.desk.link.fd, .X11) }
+    if s.desk.door >= 0 { sh.fd(s.desk.door, .Knock) }
     if std.os.target() is .Windows { sh.every("clip", std.time.millis(400), .ClipPoll) }
     if s.visible && s.is_live() { sh.every("second", std.time.millis(1000), .Second) }
     if s.desk.waiting > 0 { sh.every("jobs", std.time.millis(12), .JobPoll) }
@@ -81,7 +82,7 @@ priv fn step(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, now: u64) needs 
         .Click(i) => if i < s.rows.len() { s.sel = i; let act = s.rows[i].act.clone(); s.perform(act, now) }
         .Back => s.back(now)
         .Erase => s.back(now)
-        .Toggle => if s.visible { s.hide() } else { place(mut s, s.desk.host); s.show(now) }
+        .Toggle | .Knock => if s.visible { s.hide() } else { place(mut s, s.desk.host); s.show(now) }
         .Focus(on) => {
             if s.focused && !on && s.visible && s.settings.hide_on_blur { s.hide() }
             s.focused = on
@@ -137,6 +138,30 @@ priv fn socket_path() -> str needs { std.sys.Env } {
     "$dir/bloodcast.sock"
 }
 
+/// Tells a running launcher to toggle its window. `false` when none is running.
+priv fn knock(path: str) -> bool needs { std.sys.Unix, std.sys.Fs, bloodcast.win.Win } {
+    if std.os.target() is .Windows { return bloodcast.win.knock() }
+    let c = std.sys.Unix.connect(path) catch { _ => return false }
+    std.sys.Fs.close(move c) catch { _ => return true }
+    true
+}
+
+/// Opens the socket a second process knocks on. Only its owner can connect.
+priv fn open_door(path: str) -> Option<std.os.Fd> needs { std.sys.Unix, std.sys.Fs } {
+    if std.os.target() is .Windows { return .None }
+    // Nobody answered `knock`, so a socket file here was left by a launcher that crashed.
+    std.sys.Fs.remove(path) catch { std.sys.IoError {} => {} }
+    let l = std.sys.Unix.listen_with_mode(path, 4, 0o600) catch { _ => return .None }
+    .Some(l)
+}
+
+priv fn answer_door(door: Option<std.os.Fd>) needs { std.sys.Unix, std.sys.Fs } {
+    if door is .Some(l) {
+        let c = std.sys.Unix.accept(l) catch { _ => return }
+        std.sys.Fs.close(move c) catch { _ => return }
+    }
+}
+
 priv fn line(name: str, ns: u64) -> str { "  $name  ${std.text.fmt_f64_fixed(ns.to_f64() / 1.0e6, 3)} ms\n" }
 
 priv fn bench() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
@@ -171,10 +196,14 @@ pub fn main() -> u8 {
             "--show" => show = true
             "--version" => { let _ = try std.sys.Stdio.write_out("bloodcast 0.1.0\n"); return 0 }
             "bench" => { bench() catch { _ => return 1 }; return 0 }
-            "toggle" => {}
+            "toggle" => return if knock(socket_path()) { 0 } else { 1 }
             _ => { let _ = try std.sys.Stdio.write_out(USAGE); return if first == "--help" { 0 } else { 2 } }
         }
+        // One launcher per session: starting it again just brings up the one that is running.
+        if knock(socket_path()) { return 0 }
+        let door = open_door(socket_path())
         let s = State { places: bloodcast.paths.find() }
+        if door is .Some(l) { s.desk.door = l.borrow().raw_fd() }
         s.exe = std.sys.Process.self_path() ?? "bloodcast"
         s.restore()
         s.desk.link = bloodcast.x11.connect()
@@ -199,7 +228,7 @@ pub fn main() -> u8 {
                     s.desk.waiting += 1
                     let _ = if j is .Extension { .. } { guest.send(move j) } else { jobs.send(move j) }
                 }
-                let more = r.next(mut s, { s, mut sh => shell(s, ui.WindowHost.now_ns(), mut sh) }, { _, s, mut v => draw(s, ui.WindowHost.now_ns(), mut v) }, { mut s, move m, mut cmds => step(mut s, move m, mut cmds, ui.WindowHost.now_ns()) })
+                let more = r.next(mut s, { s, mut sh => shell(s, ui.WindowHost.now_ns(), mut sh) }, { _, s, mut v => draw(s, ui.WindowHost.now_ns(), mut v) }, { mut s, move m, mut cmds => if m is .Knock { answer_door(door) }; step(mut s, move m, mut cmds, ui.WindowHost.now_ns()) })
                 if !more { break }
                 while (done.try_recv()).ok() is .Some(x) {
                     s.desk.waiting -= 1
@@ -225,6 +254,10 @@ pub fn main() -> u8 {
             three.join_ok()
         }
         s.desk.link.close()
+        if move door is .Some(l) {
+            std.sys.Fs.close(move l) catch { std.sys.IoError {} => {} }
+            std.sys.Fs.remove(socket_path()) catch { std.sys.IoError {} => {} }
+        }
         jobs.release()
         guest.release()
         done.release()

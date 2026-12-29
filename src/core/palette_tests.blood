@@ -1,0 +1,261 @@
+/// What the keyboard does, tested without a window: every service is an in-memory stand-in.
+namespace bloodcast
+
+priv fn fresh() -> State needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let s = State { places: bloodcast.paths.Places { home: "/h", config: "/c", data: "/d", app_dirs: [], app_ext: ".desktop", autostart: "/c/auto" } }
+    s.restore()
+    s.apps = [bloodcast.apps.App { id: "/a/fx.desktop", name: "Firefox", argv: ["firefox"] }, bloodcast.apps.App { id: "/a/fl.desktop", name: "Files", argv: ["nautilus"] }]
+    s.show(1)
+    s
+}
+
+priv fn typed(mut s: State, q: str) needs { std.sys.Clock, std.sys.Random } {
+    s.query = q.clone()
+    s.refresh(false, 1)
+}
+
+priv fn enter(mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let a = s.rows[s.sel].act.clone()
+    s.perform(a, 1)
+}
+
+test "the right command comes first" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        let cases: [(str, str); 14] = [("cpu", "cpu"), ("ram", "memory"), ("clip", "clipboard"), ("json", "json"), ("uuid", "uuid"), ("guid", "uuid"), ("b64", "base64"), ("sha", "hash"), ("epoch", "dates"), ("tmr", "timer"), ("firef", "app:/a/fx.desktop"), ("jwt", "jwt"), ("search f", "files"), ("sett", "settings")]
+        for c in cases {
+            typed(mut s, c.0)
+            assert s.rows[0].id == c.1
+        }
+    }
+}
+
+test "inline answers come before commands, and plain words get none" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        typed(mut s, "2+2")
+        assert s.rows[0].title == "4" && s.rows[0].act == .Copy("4")
+        typed(mut s, "10 km to mi")
+        assert s.rows[0].section == "Answer"
+        typed(mut s, "#ff0000")
+        assert s.rows[0].swatch == .Some(0xff0000)
+        typed(mut s, "cpu")
+        for r in s.rows { assert r.section != "Answer" }
+    }
+}
+
+test "Enter opens a page, and Escape goes back, clears and hides, in that order" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        typed(mut s, "calc")
+        enter(mut s)
+        assert s.page == "calculator" && s.query == ""
+        typed(mut s, "6*7")
+        assert s.rows[0].title == "42"
+        s.back(1)
+        assert s.page == "" && s.query == "calc" && s.rows[s.sel].id == "calculator"
+        s.back(1)
+        assert s.query == "" && s.visible
+        s.back(1)
+        assert !s.visible
+    }
+}
+
+test "arrows wrap at the ends, page keys stop there" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        typed(mut s, "e")
+        let n = s.rows.len()
+        s.move_by(-1, 1)
+        assert s.sel == n - 1
+        s.move_by(1, 1)
+        assert s.sel == 0
+        s.move_by(7, 1)
+        s.move_by(700, 1)
+        assert s.sel == n - 1
+        s.move_by(-700, 1)
+        assert s.sel == 0
+    }
+}
+
+test "the selected row is always on screen" (seed: u64, mut random: std.Tape) {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        for _ in 0..30u64 {
+            let by = random.pick(21).to_i64() - 10
+            if by != -1 { s.move_by(by, 1) }
+            s.settle()
+            assert s.top <= s.sel
+        }
+    }
+}
+
+test "Up on an empty query walks back through searches" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        typed(mut s, "uuid")
+        enter(mut s)
+        s.show(1)
+        typed(mut s, "json")
+        enter(mut s)
+        s.show(1)
+        s.move_by(-1, 1)
+        assert s.query == "json"
+        s.move_by(-1, 1)
+        assert s.query == "uuid"
+        s.move_by(1, 1)
+        assert s.query == "json"
+    }
+}
+
+test "used commands rise to the top and survive a restart" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        typed(mut s, "stopwatch")
+        enter(mut s)
+        let again = fresh()
+        assert again.rows[0].id == "stopwatch" && again.rows[0].section == "Recently Used"
+    }
+}
+
+test "clipboard page: copy, pin, delete" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        for t in ["one", "/home/u/x.txt", "three"] { s.clipped(t, 1) }
+        s.go("clipboard", "", 1)
+        assert s.rows.len() == 3 && s.rows[1].alt == .OpenPath("/home/u/x.txt")
+        let pin = s.rows[2].pin.clone()
+        s.perform(pin, 1)
+        assert s.rows[0].title == "one" && s.rows[0].section == "Pinned"
+        let drop = s.rows[1].drop.clone()
+        s.perform(drop, 1)
+        assert s.rows.len() == 2
+        typed(mut s, "X.TX")
+        assert s.rows.len() == 1 && s.rows[0].hits.len() == 4
+        enter(mut s)
+        assert s.copy_out == .Some("/home/u/x.txt")
+        assert fresh().clips.items.len() == 2
+    }
+}
+
+test "notes are saved and deleted" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        s.go("notes", "", 1)
+        typed(mut s, "buy bread")
+        enter(mut s)
+        let t = fresh()
+        t.go("notes", "", 1)
+        assert t.rows[0].title == "buy bread"
+        let drop = t.rows[0].drop.clone()
+        t.perform(drop, 1)
+        assert t.rows.is_empty()
+    }
+}
+
+test "timers count down and bring the window back" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        assert parse_timer("10m tea") == .Some((600, "tea")) && parse_timer("1h 30m deep work") == .Some((5400, "deep work")) && parse_timer("tea") is .None
+        let s = fresh()
+        s.go("timer", "5s eggs", 1)
+        enter(mut s)
+        s.hide()
+        assert !s.ring(4_000_000_000) && !s.visible
+        assert s.ring(5_000_000_001) && s.visible && s.toast == "Time is up: eggs"
+        assert !s.ring(6_000_000_000)
+    }
+}
+
+test "settings change and persist, and a bad shortcut is not accepted" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        s.go("settings", "", 1)
+        enter(mut s)
+        assert s.settings.theme == "light" && fresh().settings.theme == "light"
+        typed(mut s, "ctrl + k")
+        assert s.rows.len() == 1
+        enter(mut s)
+        assert s.settings.shortcut == "ctrl+k" && s.rebind
+        typed(mut s, "shift+k")
+        for r in s.rows { assert !(r.act is .SetShortcut(_)) }
+    }
+}
+
+test "a hidden command disappears, but the way back cannot be hidden" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        s.perform(.CommandToggle("jwt"), 1)
+        s.go("", "jwt", 1)
+        for r in s.rows { assert r.id != "jwt" }
+        s.perform(.CommandToggle("commands"), 1)
+        assert !s.settings.disabled.contains("commands")
+        s.perform(.CommandToggle("jwt"), 1)
+        assert s.settings.disabled.is_empty()
+    }
+}
+
+test "an extension needs consent, then runs, and only sees granted data" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        std.sys.Fs.make_dir_all("/d/extensions/demo")?
+        std.sys.write_text("/d/extensions/demo/manifest.json", "{\"id\":\"demo\",\"title\":\"Demo\",\"permissions\":[\"clipboard.read\"],\"commands\":[{\"id\":\"say-hi\",\"title\":\"Say Hi\",\"arguments\":[{\"name\":\"name\"}]}]}")?
+        std.sys.write_text("/d/extensions/demo/main.lua", "function say_hi(n) return n end")?
+        let s = fresh()
+        s.clipped("secret", 1)
+        typed(mut s, "say hi")
+        for r in s.rows { assert r.title != "Say Hi" }
+        s.go("extensions", "", 1)
+        enter(mut s)
+        assert s.page == "consent:demo" && s.rows[2].title.contains("clipboard")
+        s.rows[1].act.clone()
+        enter(mut s)
+        assert s.page == "extensions" && s.rows[0].tag == "Enabled"
+        s.go("", "say hi", 1)
+        assert s.rows[0].id == "ext:demo/say-hi"
+        enter(mut s)
+        assert s.placeholder() == "<name>"
+        enter(mut s)
+        assert s.toast == "Type name first" && s.jobs.is_empty()
+        typed(mut s, "Ada")
+        enter(mut s)
+        assert s.pending && s.jobs.len() == 1
+        if s.jobs[0] is .Extension { call, .. } { assert call.function == "say_hi" && call.args == ["Ada"] && call.clipboard == "secret" } else { assert false }
+        s.receive(.Extension { token: s.token - 1, output: Output.text("stale") }, 1)
+        assert s.pending
+        s.receive(.Extension { token: s.token, output: Output.text("hi") }, 1)
+        assert !s.pending && s.detail == "hi"
+        s.perform(.ExtToggle("demo"), 1)
+        s.perform(.ExtRun { ext: "demo", command: "say-hi" }, 1)
+        assert s.toast == "This extension is disabled"
+    }
+}
+
+test "nothing is lost when a settings file is damaged" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        std.sys.write_text("/c/settings.json", "{oops")?
+        let t = fresh()
+        assert t.settings.theme == "dark" && std.sys.Fs.read_text("/c/settings.json.bad")? == "{oops"
+        assert s.settings == t.settings
+    }
+}
+
+/// Draws one frame with no window and no fonts.
+priv fn frame(s: State, mut w: ui.Scene<Msg>) {
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => draw(s, 1, mut v) })
+}
+
+test "every page draws, in every theme" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        for t in ["dark", "light", "blood"] {
+            s.settings.theme = t.clone()
+            for c in builtins() {
+                s.go(c.id, "", 1)
+                let w = ui.Scene.open<Msg>(256, WIDTH + MARGIN * 2.0, HEIGHT + MARGIN * 2.0)
+                frame(s, mut w)
+                assert !s.rows.is_empty() || !s.hint.is_empty() || !s.detail.is_empty()
+            }
+        }
+    }
+}

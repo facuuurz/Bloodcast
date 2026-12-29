@@ -104,8 +104,7 @@ pub fn Link.none() -> Link { Link {} }
 
 pub fn Link.is_open(l: Link) -> bool { l.conn != 0 }
 
-pub fn connect() -> Link needs { Xcb } {
-    if !(std.os.target() is .Linux) { return Link {} }
+priv fn open_link() -> Link needs { Xcb } {
     let screen: i32 = 0
     let c = Xcb.connect(0, mut screen)
     if c == 0 { return Link {} }
@@ -142,9 +141,9 @@ priv fn keycode_of(l: Link, keysym: u32) -> u8 needs { Xcb } {
 }
 
 /// Grabs `keysym` with X modifier mask `mods` everywhere. `false` when another program holds it.
-pub fn Link.grab(mut l: Link, keysym: u32, mods: u16) -> bool needs { Xcb } {
+priv fn grab(mut l: Link, keysym: u32, mods: u16) -> bool needs { Xcb } {
     if l.conn == 0 { return false }
-    l.ungrab()
+    ungrab(mut l)
     let code = keycode_of(l, keysym)
     if code == 0 { return false }
     for lock in LOCKS {
@@ -153,7 +152,7 @@ pub fn Link.grab(mut l: Link, keysym: u32, mods: u16) -> bool needs { Xcb } {
             Xcb.release(err)
             l.keycode = code
             l.mods = mods
-            l.ungrab()
+            ungrab(mut l)
             return false
         }
     }
@@ -163,7 +162,7 @@ pub fn Link.grab(mut l: Link, keysym: u32, mods: u16) -> bool needs { Xcb } {
     true
 }
 
-pub fn Link.ungrab(mut l: Link) needs { Xcb } {
+priv fn ungrab(mut l: Link) needs { Xcb } {
     if l.conn == 0 || l.keycode == 0 { return }
     for lock in LOCKS { let _ = Xcb.ungrab_key(l.conn, l.keycode, l.root, l.mods | lock) }
     let _ = Xcb.flush(l.conn)
@@ -196,7 +195,7 @@ priv fn has_title(l: Link, win: u32, title: str) -> bool needs { Xcb } {
 /// utility window, which keeps it out of the task bar. `pkg/ui` opens panels with an alpha
 /// channel but never tells the window manager to leave them undecorated. Call it before the
 /// window is first shown: a window manager reads these hints when it maps the window.
-pub fn Link.undecorate(l: Link, title: str) -> bool needs { Xcb } {
+priv fn undecorate(l: Link, title: str) -> bool needs { Xcb } {
     if l.conn == 0 { return false }
     let r = Xcb.query_tree_reply(l.conn, Xcb.query_tree(l.conn, l.root), 0)
     if r == 0 { return false }
@@ -218,7 +217,7 @@ pub fn Link.undecorate(l: Link, title: str) -> bool needs { Xcb } {
 }
 
 /// Asks XFixes for an event each time a program takes the CLIPBOARD selection.
-pub fn Link.watch_clipboard(l: Link) -> bool needs { Xcb } {
+priv fn watch_clipboard(l: Link) -> bool needs { Xcb } {
     if l.conn == 0 { return false }
     let v = Xcb.xfixes_version_reply(l.conn, Xcb.xfixes_version(l.conn, 5, 0), 0)
     if v == 0 { return false }
@@ -229,7 +228,7 @@ pub fn Link.watch_clipboard(l: Link) -> bool needs { Xcb } {
 }
 
 /// Takes the next pending event, skipping ones Bloodcast does not use.
-pub fn Link.next(l: Link) -> Option<Event> needs { Xcb } {
+priv fn next(l: Link) -> Option<Event> needs { Xcb } {
     if l.conn == 0 { return .None }
     loop {
         let e = Xcb.poll_event(l.conn)
@@ -244,9 +243,39 @@ pub fn Link.next(l: Link) -> Option<Event> needs { Xcb } {
     }
 }
 
-pub fn Link.close(mut l: Link) needs { Xcb } {
+priv fn close_link(mut l: Link) needs { Xcb } {
     if l.conn == 0 { return }
-    l.ungrab()
+    ungrab(mut l)
     Xcb.disconnect(l.conn)
     l = Link {}
+}
+
+// The calls the rest of Bloodcast makes. Each one is empty outside Linux, and the compiler drops
+// the X11 half of the branch there, so a Windows build never links libxcb.
+
+pub fn connect() -> Link needs { Xcb } {
+    if std.os.target() is .Linux { open_link() } else { Link {} }
+}
+
+/// Grabs `keysym` with X modifier mask `mods` everywhere. `false` when another program holds it.
+pub fn Link.grab(mut l: Link, keysym: u32, mods: u16) -> bool needs { Xcb } {
+    if std.os.target() is .Linux { grab(mut l, keysym, mods) } else { false }
+}
+
+/// Removes the title bar from the hidden window called `title`.
+pub fn Link.undecorate(l: Link, title: str) -> bool needs { Xcb } {
+    if std.os.target() is .Linux { undecorate(l, title) } else { false }
+}
+
+pub fn Link.watch_clipboard(l: Link) -> bool needs { Xcb } {
+    if std.os.target() is .Linux { watch_clipboard(l) } else { false }
+}
+
+/// Takes the next pending event.
+pub fn Link.next(l: Link) -> Option<Event> needs { Xcb } {
+    if std.os.target() is .Linux { next(l) } else { .None }
+}
+
+pub fn Link.close(mut l: Link) needs { Xcb } {
+    if std.os.target() is .Linux { close_link(mut l) }
 }

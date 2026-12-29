@@ -16,6 +16,8 @@ pub struct Desk {
     /// Jobs sent to workers and not answered yet.
     pub waiting: u64 = 0
     pub was_visible: bool = false
+    /// Socket where a second process announces itself, or -1.
+    pub door: i32 = -1
 }
 
 pub struct State {
@@ -154,14 +156,31 @@ priv fn hits_in(mut m: fuzzy.Matcher, q: str, title: str) -> Vec<u64> {
     out
 }
 
-/// Scores every word of `q` against the title first and the extra words second.
+/// Whether any word of `text` starts with `w`. Both are lowercase.
+priv fn starts_a_word(text: str, w: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = text.find_from(w, from) catch { _ => return false }
+        if at == 0 || text.byte(at - 1) == ' ' || text.byte(at - 1) == '-' { return true }
+        from = at + 1
+    }
+}
+
+/// Scores every word of `q`. A word that starts a word of the title counts most, then one that
+/// starts a keyword (`ram` for Memory Usage), then letters scattered through the title.
 priv fn score(mut m: fuzzy.Matcher, q: str, title: str, words: str) -> Option<i64> {
     let total: i64 = 0
-    for w in q.split(" ") {
-        if w.is_empty() { continue }
-        if m.score_only(w, title) is .Some(x) { total += x * 2 } else if m.score_only(w, words) is .Some(x) { total += x / 2 } else { return .None }
+    let low_title = std.text.lower(title)
+    let low_words = std.text.lower(words)
+    for raw in q.split(" ") {
+        if raw.is_empty() { continue }
+        let w = std.text.lower(raw)
+        let in_title = m.score_only(raw, title)
+        if in_title is .Some(x) && starts_a_word(low_title, w) { total += x * 2; continue }
+        if starts_a_word(low_words, w) { total += (m.score_only(w, low_words) ?? 0) * 3 / 2; continue }
+        if in_title is .Some(x) { total += x } else if m.score_only(raw, words) is .Some(y) { total += y / 2 } else { return .None }
     }
-    if std.text.lower(title).starts_with(std.text.lower(q)) { total += 60 }
+    if low_title.starts_with(std.text.lower(q)) { total += 60 }
     .Some(total)
 }
 
