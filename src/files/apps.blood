@@ -1,0 +1,121 @@
+/// Installed applications: `.desktop` entries on Linux, Start Menu shortcuts on Windows.
+namespace bloodcast.apps
+
+pub struct App {
+    /// The file that describes the application, and its identity in the history.
+    pub id: str
+    pub name: str
+    pub sub: str = ""
+    pub words: str = ""
+    /// Program and arguments, already split. Empty on Windows, where the shortcut is opened.
+    pub argv: Vec<str> = []
+    pub terminal: bool = false
+}
+
+/// Splits an `Exec=` value by the Desktop Entry rules: double quotes group, a backslash escapes
+/// inside them, and `%` field codes are dropped. No shell ever sees the text.
+pub fn split_exec(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    let quoted = false
+    let any = false
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '"' {
+            quoted = !quoted
+            any = true
+        } else if c == '\\' && quoted && i + 1 < s.len() {
+            i += 1
+            cur.push(s[i..i + 1])
+        } else if c == '%' && i + 1 < s.len() {
+            i += 1
+            if s.byte(i) == '%' { cur.push("%") }
+        } else if c == ' ' && !quoted {
+            if any || !cur.is_empty() { out.push(cur.clone()) }
+            cur = ""
+            any = false
+        } else {
+            let to = i + 1
+            while to < s.len() && !s.is_char_boundary(to) { to += 1 }
+            cur.push(s[i..to])
+            i = to
+            continue
+        }
+        i += 1
+    }
+    if any || !cur.is_empty() { out.push(cur) }
+    out
+}
+
+pub fn parse_desktop(id: str, text: str) -> Option<App> {
+    let app = App { id: id.clone(), name: "" }
+    let inside = false
+    let exec = ""
+    for line in text.lines() {
+        if line.starts_with("[") { inside = line == "[Desktop Entry]"; continue }
+        if !inside { continue }
+        let eq = line.find("=") catch { _ => continue }
+        let key: str = line[0..eq].clone()
+        let val: str = line[eq + 1..line.len()].clone()
+        match key.trim() {
+            "Type" => if val != "Application" { return .None }
+            "Name" => app.name = val
+            "GenericName" => app.sub = val
+            "Comment" => if app.sub.is_empty() { app.sub = val }
+            "Keywords" => app.words = val.replace(";", " ")
+            "Exec" => exec = val
+            "Terminal" => app.terminal = val == "true"
+            "NoDisplay" | "Hidden" => if val == "true" { return .None }
+            _ => {}
+        }
+    }
+    app.argv = split_exec(exec)
+    if app.name.is_empty() || app.argv.is_empty() { return .None }
+    .Some(app)
+}
+
+priv fn scan(dir: str, ext: str, depth: u64, mut out: Vec<App>, mut seen: Set<str>) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { _ => return }
+    for e in entries {
+        let path = "$dir/${e.name}"
+        if e.kind is .Dir {
+            if depth < 5 { scan(path, ext, depth + 1, mut out, mut seen) }
+            continue
+        }
+        if !e.name.ends_with(ext) || e.name.len() <= ext.len() { continue }
+        if !seen.insert(e.name.clone()) { continue }
+        if ext == ".lnk" {
+            let name: str = e.name[0..e.name.len() - 4].clone()
+            let low = std.text.lower(name)
+            if low.contains("uninstall") || low.contains("desinstalar") { continue }
+            out.push(App { id: path, name })
+        } else {
+            let text = std.sys.Fs.read_text(path) catch { _ => continue }
+            if parse_desktop(path, text) is .Some(a) { out.push(a) }
+        }
+    }
+}
+
+/// Lists applications by name. Earlier folders win, so a user's own entry hides the system's.
+pub fn list(env: bloodcast.paths.Places) -> Vec<App> needs { std.sys.Fs } {
+    let out: Vec<App> = []
+    let seen: Set<str> = Set.new()
+    for d in env.app_dirs { scan(d, env.app_ext, 0, mut out, mut seen) }
+    out.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+    out
+}
+
+test "Exec lines split without a shell" {
+    assert split_exec("firefox %u") == ["firefox"]
+    assert split_exec("env A=1 \"/opt/My App/run\" --x=\"a b\" %F") == ["env", "A=1", "/opt/My App/run", "--x=a b"]
+    assert split_exec("sh -c \"echo \\\"hi\\\"; rm\"") == ["sh", "-c", "echo \"hi\"; rm"]
+    assert split_exec("100%% ñandú") == ["100%", "ñandú"]
+}
+
+test "desktop entries" {
+    let a = parse_desktop("x", "[Desktop Entry]\nType=Application\nName=Files\nName[es]=Archivos\nExec=nautilus --new-window %U\nKeywords=folder;disk;\n[Desktop Action new]\nName=Other\nExec=no\n")
+    let .Some(app) = a else { assert false; return }
+    assert app.name == "Files" && app.argv == ["nautilus", "--new-window"] && app.words == "folder disk "
+    assert parse_desktop("x", "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true\n") is .None
+}

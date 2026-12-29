@@ -1,0 +1,72 @@
+/// CPU, memory, disk, network and process readings, with one implementation per system.
+namespace bloodcast.sysinfo
+
+pub struct Disk { pub mount: str, pub used: u64, pub total: u64 }
+
+pub struct Net { pub name: str, pub addr: str = "", pub rx: u64 = 0, pub tx: u64 = 0, pub rx_rate: f64 = 0.0, pub tx_rate: f64 = 0.0 }
+
+pub struct Proc { pub pid: u64, pub name: str, pub ticks: u64, pub rss: u64, pub cpu: f32 = 0.0 }
+
+/// One reading. `cpu` is the share of all cores in `0..=1` since the previous reading.
+pub struct Reading {
+    pub at_ns: u64 = 0
+    pub cpu: f32 = 0.0
+    pub cores: u64 = 1
+    pub busy: u64 = 0
+    pub ticks: u64 = 0
+    pub mem_used: u64 = 0
+    pub mem_total: u64 = 0
+    pub swap_used: u64 = 0
+    pub swap_total: u64 = 0
+    pub uptime: u64 = 0
+    pub disks: Vec<Disk> = []
+    pub nets: Vec<Net> = []
+    pub procs: Vec<Proc> = []
+}
+
+/// Fills the rates that need two readings: total CPU, CPU per process, bytes per second.
+pub fn Reading.since(mut r: Reading, prev: Reading) {
+    if r.ticks > prev.ticks && r.busy >= prev.busy {
+        let span = (r.ticks - prev.ticks).to_f64()
+        r.cpu = std.f64.clamp((r.busy - prev.busy).to_f64() / span, 0.0, 1.0).to_f32()
+        for p in mut r.procs {
+            for q in prev.procs {
+                if q.pid == p.pid && p.ticks >= q.ticks {
+                    p.cpu = std.f64.clamp((p.ticks - q.ticks).to_f64() / span, 0.0, 1.0).to_f32()
+                    break
+                }
+            }
+        }
+    }
+    if r.at_ns > prev.at_ns && prev.at_ns > 0 {
+        let secs = (r.at_ns - prev.at_ns).to_f64() / 1.0e9
+        for n in mut r.nets {
+            for o in prev.nets {
+                if o.name == n.name && n.rx >= o.rx && n.tx >= o.tx {
+                    n.rx_rate = (n.rx - o.rx).to_f64() / secs
+                    n.tx_rate = (n.tx - o.tx).to_f64() / secs
+                }
+            }
+        }
+    }
+}
+
+/// Takes a reading. Listing processes costs more than the rest, so it is optional.
+pub fn read(with_procs: bool) -> Reading needs { std.sys.Fs, std.sys.Clock, bloodcast.unix.Unix, bloodcast.win.Win } {
+    let r = if std.os.target() is .Linux {
+        bloodcast.unix.reading(with_procs)
+    } else if std.os.target() is .Windows {
+        bloodcast.win.reading(with_procs)
+    } else {
+        Reading {}
+    }
+    r.at_ns = std.sys.Clock.now()
+    r
+}
+
+test "rates come from the difference of two readings" {
+    let a = Reading { at_ns: 1_000_000_000, busy: 100, ticks: 1000, nets: [Net { name: "eth0", rx: 1000, tx: 0 }], procs: [Proc { pid: 7, name: "a", ticks: 10, rss: 1 }] }
+    let b = Reading { at_ns: 3_000_000_000, busy: 150, ticks: 1100, nets: [Net { name: "eth0", rx: 5000, tx: 0 }], procs: [Proc { pid: 7, name: "a", ticks: 35, rss: 1 }] }
+    b.since(a)
+    assert b.cpu == 0.5 && b.nets[0].rx_rate == 2000.0 && b.procs[0].cpu == 0.25
+}

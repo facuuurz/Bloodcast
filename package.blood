@@ -7,6 +7,25 @@ Package {
     deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.app", source: .Blood, allow_ffi: true }, Dep { name: "motion", source: .Blood }, Dep { name: "fuzzy", source: .Blood }, Dep { name: "regex", source: .Blood }, Dep { name: "lua", source: .Blood }]
     ffi: Ffi {
         symbols: [
+            "statvfs",
+            "GetSystemTimes",
+            "GlobalMemoryStatusEx",
+            "GetTickCount64",
+            "GetActiveProcessorCount",
+            "GetLogicalDrives",
+            "GetDriveTypeW",
+            "GetDiskFreeSpaceExW",
+            "CreateToolhelp32Snapshot",
+            "Process32FirstW",
+            "Process32NextW",
+            "OpenProcess",
+            "GetProcessTimes",
+            "K32GetProcessMemoryInfo",
+            "CloseHandle",
+            "GetIfTable",
+            "GetIpAddrTable",
+            "GetClipboardSequenceNumber",
+            "ShellExecuteW",
             "memcpy",
             "free",
             "xcb_connect",
@@ -40,5 +59,6 @@ Package {
             "xcb_xfixes_select_selection_input",
         ]
         linux: Link { libs: ["xcb", "xcb-xfixes"] }
+        windows: Link { libs: ["user32", "shell32", "iphlpapi"] }
     }
 }

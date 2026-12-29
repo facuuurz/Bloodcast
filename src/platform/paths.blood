@@ -1,0 +1,45 @@
+/// Where Bloodcast keeps its files, and where the system keeps applications.
+namespace bloodcast.paths
+
+pub struct Places {
+    pub home: str
+    pub config: str
+    pub data: str
+    pub app_dirs: Vec<str>
+    pub app_ext: str
+    pub autostart: str = ""
+}
+
+priv fn env(name: str, fallback: str) -> str needs { std.sys.Env } {
+    let v = std.sys.Env.var(name) ?? ""
+    if v.is_empty() { fallback.clone() } else { v }
+}
+
+/// `BLOODCAST_HOME` puts everything in one folder, for tests, demos and portable installs.
+pub fn find() -> Places needs { std.sys.Env } {
+    let own = env("BLOODCAST_HOME", "")
+    if std.os.target() is .Windows {
+        let home = env("USERPROFILE", "C:/").replace("\\", "/")
+        let roaming = env("APPDATA", "$home/AppData/Roaming").replace("\\", "/")
+        let all = env("ProgramData", "C:/ProgramData").replace("\\", "/")
+        let base = if own.is_empty() { "$roaming/Bloodcast" } else { own.replace("\\", "/") }
+        let menu = "Microsoft/Windows/Start Menu/Programs"
+        return Places { home, config: base.clone(), data: base, app_dirs: ["$roaming/$menu", "$all/$menu"], app_ext: ".lnk" }
+    }
+    let home = env("HOME", "/")
+    let data = env("XDG_DATA_HOME", "$home/.local/share")
+    let config = env("XDG_CONFIG_HOME", "$home/.config")
+    let dirs: Vec<str> = ["$data/applications"]
+    for d in env("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") { if !d.is_empty() { dirs.push("$d/applications") } }
+    dirs.push("$data/flatpak/exports/share/applications")
+    dirs.push("/var/lib/flatpak/exports/share/applications")
+    dirs.push("/var/lib/snapd/desktop/applications")
+    Places {
+        home
+        config: if own.is_empty() { "$config/bloodcast" } else { own.clone() }
+        data: if own.is_empty() { "$data/bloodcast" } else { own.clone() }
+        app_dirs: dirs
+        app_ext: ".desktop"
+        autostart: "$config/autostart/bloodcast.desktop"
+    }
+}

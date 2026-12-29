@@ -125,6 +125,8 @@ priv fn split(q: str) -> (str, Option<(bool, u64)>) {
     (q.clone(), .None)
 }
 
+priv fn row(label: str, value: str) -> bloodcast.Row { bloodcast.value_row(.Calendar, .Red, label, value) }
+
 pub fn run(q: str, now: std.time.Timestamp, offset: i64) -> bloodcast.Output {
     let (head, delta) = split(q)
     let .Some(base) = moment(head, now, offset) else {
@@ -139,7 +141,6 @@ pub fn run(q: str, now: std.time.Timestamp, offset: i64) -> bloodcast.Output {
     let local = std.time.at_offset(t, offset)
     let secs = floor_secs(t)
     let out = bloodcast.Output {}
-    let row = { (label: str, value: str) -> bloodcast.Row => bloodcast.value_row(.Calendar, .Red, label, value) }
     out.rows.push(row("Local time, ${offset_text(offset)}", std.time.format_civil(local, "%A %d %B %Y, %T")))
     out.rows.push(row("Compared with now", relative(secs - floor_secs(now))))
     out.rows.push(row("Unix time, seconds", "$secs"))

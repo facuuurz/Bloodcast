@@ -1,0 +1,53 @@
+/// Hands files, folders, links and applications to the system. Programs are started from an
+/// argument list, never through a shell, and outlive Bloodcast.
+namespace bloodcast.launch
+
+/// Starts `argv` in its own session. `setsid -f` leaves it with no tie to this process, so it is
+/// never a zombie and never dies with the launcher.
+priv fn detached(argv: Vec<str>) -> bool needs { std.sys.Process } {
+    let c = std.sys.command("setsid")
+    c.args = ["-f"]
+    for a in argv { c.args.push(a.clone()) }
+    c.stdout = .Null
+    c.stderr = .Null
+    c.timeout_ns = 5_000_000_000
+    let r = std.sys.Process.run_status(c) catch { _ => return false }
+    r.status is .Code(0)
+}
+
+/// Opens `path` with its default program.
+pub fn open(path: str) -> bool needs { std.sys.Process, bloodcast.win.Win } {
+    if path.is_empty() || path.starts_with("-") { return false }
+    if std.os.target() is .Windows { return bloodcast.win.open(path) }
+    detached(["xdg-open", path.clone()])
+}
+
+pub fn start(app: bloodcast.apps.App) -> bool needs { std.sys.Process, bloodcast.win.Win } {
+    if app.argv.is_empty() { return open(app.id) }
+    if app.terminal {
+        let argv: Vec<str> = ["x-terminal-emulator", "-e"]
+        for a in app.argv { argv.push(a.clone()) }
+        return detached(argv)
+    }
+    detached(app.argv)
+}
+
+/// Turns "start with the system" on or off. Linux uses an autostart entry, Windows the per-user
+/// `Run` key; neither needs administrator rights.
+pub fn autostart(on: bool, exe: str, places: bloodcast.paths.Places) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if std.os.target() is .Windows {
+        let c = std.sys.command("reg")
+        let key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        c.args = if on { ["add", key, "/v", "Bloodcast", "/t", "REG_SZ", "/d", "\"$exe\"", "/f"] } else { ["delete", key, "/v", "Bloodcast", "/f"] }
+        let r = std.sys.Process.run_status(c) catch { _ => return false }
+        return r.status is .Code(0)
+    }
+    if !on {
+        std.sys.Fs.remove(places.autostart) catch { _ => return false }
+        return true
+    }
+    let dir = std.path.parent(places.autostart) ?? ""
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    std.sys.write_text(places.autostart, "[Desktop Entry]\nType=Application\nName=Bloodcast\nExec=\"$exe\"\nX-GNOME-Autostart-enabled=true\n") catch { _ => return false }
+    true
+}

@@ -1,0 +1,212 @@
+/// Linux readings from `/proc`, plus the desktop's own ways of opening files and applications.
+namespace bloodcast.unix
+
+pub extern service Unix {
+    /// `struct statvfs` is 112 bytes on 64-bit Linux.
+    @target(os: "linux")
+    priv fn statvfs(path: std.ffi.CStr, @ptr mut out: [u64]) -> i32 = "statvfs"
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) catch { _ => "" }
+}
+
+/// Whitespace-separated fields.
+pub fn fields(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..s.len() + 1 {
+        if i == s.len() || s.byte(i) <= 32 {
+            if i > from { out.push(s[from..i].clone()) }
+            from = i + 1
+        }
+    }
+    out
+}
+
+priv fn num(s: str) -> u64 { std.num.parse_u64(s) ?? 0 }
+
+/// `(busy, total)` jiffies from the first line of `/proc/stat`, and the number of cores.
+pub fn parse_stat(s: str) -> (u64, u64, u64) {
+    let cores: u64 = 0
+    let busy: u64 = 0
+    let total: u64 = 0
+    for line in s.lines() {
+        if line.starts_with("cpu ") {
+            let f = fields(line)
+            // user nice system idle iowait irq softirq steal; guest time is already in user.
+            for i in 1..std.num.min(f.len(), 9) {
+                let v = num(f[i])
+                total += v
+                if i != 4 && i != 5 { busy += v }
+            }
+        } else if line.starts_with("cpu") {
+            cores += 1
+        }
+    }
+    (busy, total, std.num.max(cores, 1))
+}
+
+/// Total, available, swap total and swap free, in bytes.
+pub fn parse_meminfo(s: str) -> (u64, u64, u64, u64) {
+    let out: (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for line in s.lines() {
+        let f = fields(line)
+        if f.len() < 2 { continue }
+        let v = num(f[1]) * 1024
+        match f[0] {
+            "MemTotal:" => out.0 = v
+            "MemAvailable:" => out.1 = v
+            "SwapTotal:" => out.2 = v
+            "SwapFree:" => out.3 = v
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `/proc/<pid>/stat`: the name in parentheses can itself hold spaces and parentheses.
+pub fn parse_pid_stat(s: str) -> Option<(str, u64, u64)> {
+    let open = s.find("(") catch { _ => return .None }
+    let close = std.text.rfind(s, ")") catch { _ => return .None }
+    if close <= open || close + 2 > s.len() { return .None }
+    let name: str = s[open + 1..close].clone()
+    let rest: str = s[close + 2..s.len()].clone()
+    let f = fields(rest)
+    if f.len() < 22 { return .None }
+    .Some((name, num(f[11]) + num(f[12]), num(f[21]) * 4096))
+}
+
+priv fn procs() -> Vec<bloodcast.sysinfo.Proc> needs { std.sys.Fs } {
+    let out: Vec<bloodcast.sysinfo.Proc> = []
+    let dirs = std.sys.Fs.list("/proc") catch { _ => return out }
+    for d in dirs {
+        if d.name.is_empty() || d.name.byte(0) < '0' || d.name.byte(0) > '9' { continue }
+        if parse_pid_stat(read("/proc/${d.name}/stat")) is .Some(p) {
+            // Kernel threads have no resident memory and are noise in a launcher.
+            if p.2 > 0 { out.push(bloodcast.sysinfo.Proc { pid: num(d.name), name: p.0.clone(), ticks: p.1, rss: p.2 }) }
+        }
+    }
+    out
+}
+
+priv fn disks() -> Vec<bloodcast.sysinfo.Disk> needs { std.sys.Fs, Unix } {
+    let out: Vec<bloodcast.sysinfo.Disk> = []
+    let seen: Vec<str> = []
+    for line in read("/proc/mounts").lines() {
+        let f = fields(line)
+        if f.len() < 3 || !f[0].starts_with("/dev/") || f[0].starts_with("/dev/loop") || seen.contains(f[0]) { continue }
+        seen.push(f[0].clone())
+        let v: Vec<u64> = Vec.filled(16, 0)
+        let mount = f[1].replace("\\040", " ")
+        let ok = provide { std.mem.Arena } {
+            let c = std.ffi.CStr.from_str(mount) catch { _ => continue }
+            Unix.statvfs(c, mut v) == 0
+        }
+        // f_frsize, f_blocks, f_bfree, f_bavail
+        if !ok || v[2] == 0 { continue }
+        out.push(bloodcast.sysinfo.Disk { mount, used: (v[2] - v[3]) * v[1], total: v[2] * v[1] })
+    }
+    out
+}
+
+priv fn hex_le_ip(s: str) -> u32 {
+    let v: u32 = 0
+    for i in 0..s.len() { if std.enc.hex_nibble(s.byte(i)) is .Some(d) { v = (v << 4) | d.to_u32() } }
+    // The kernel prints the big-endian address as a little-endian integer.
+    (v >> 24) | ((v >> 8) & 0xff00) | ((v << 8) & 0xff0000) | (v << 24)
+}
+
+priv fn parse_ip(s: str) -> Option<u32> {
+    let p = s.split(".")
+    if p.len() != 4 { return .None }
+    let v: u32 = 0
+    for x in p {
+        let n = std.num.parse_u64(x) catch { _ => return .None }
+        if n > 255 { return .None }
+        v = (v << 8) | n.to_u32()
+    }
+    .Some(v)
+}
+
+/// This machine's IPv4 addresses, from the `/32 host LOCAL` leaves of the kernel's route trie.
+pub fn local_addresses(trie: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let last = ""
+    for line in trie.lines() {
+        let t = line.trim()
+        if t.starts_with("|-- ") { last = t[4..t.len()].clone() }
+        if t.starts_with("/32 host LOCAL") && !last.starts_with("127.") && !out.contains(last) { out.push(last.clone()) }
+    }
+    out
+}
+
+priv fn nets() -> Vec<bloodcast.sysinfo.Net> needs { std.sys.Fs } {
+    let out: Vec<bloodcast.sysinfo.Net> = []
+    let addrs = local_addresses(read("/proc/net/fib_trie"))
+    let routes = read("/proc/net/route")
+    for line in read("/proc/net/dev").lines() {
+        let colon = line.find(":") catch { _ => continue }
+        let head: str = line[0..colon].clone()
+        let name = head.trim()
+        let tail: str = line[colon + 1..line.len()].clone()
+        let f = fields(tail)
+        if f.len() < 16 || name == "lo" { continue }
+        let n = bloodcast.sysinfo.Net { name: name.clone(), rx: num(f[0]), tx: num(f[8]) }
+        for r in routes.lines() {
+            let c = fields(r)
+            if c.len() < 8 || c[0] != name || c[7] == "00000000" { continue }
+            let mask = hex_le_ip(c[7])
+            let dest = hex_le_ip(c[1])
+            for a in addrs { if parse_ip(a) is .Some(ip) && (ip & mask) == dest { n.addr = a.clone() } }
+        }
+        out.push(move n)
+    }
+    // Point-to-point links have no subnet route: hand a lone address to the first bare interface.
+    if addrs.len() == 1 && out.len() > 0 {
+        let given = false
+        for n in out { if !n.addr.is_empty() { given = true } }
+        if !given { out[0].addr = addrs[0].clone() }
+    }
+    out
+}
+
+pub fn reading(with_procs: bool) -> bloodcast.sysinfo.Reading needs { std.sys.Fs, Unix } {
+    let (busy, ticks, cores) = parse_stat(read("/proc/stat"))
+    let (total, avail, swap_total, swap_free) = parse_meminfo(read("/proc/meminfo"))
+    let up = read("/proc/uptime")
+    let dot = up.find(".") ?? 0
+    let secs: str = up[0..dot].clone()
+    bloodcast.sysinfo.Reading {
+        busy, ticks, cores
+        mem_total: total
+        mem_used: if total > avail { total - avail } else { 0 }
+        swap_total
+        swap_used: if swap_total > swap_free { swap_total - swap_free } else { 0 }
+        uptime: num(secs)
+        disks: disks()
+        nets: nets()
+        procs: if with_procs { procs() } else { [] }
+    }
+}
+
+test "proc files parse" {
+    let (busy, total, cores) = parse_stat("cpu  10 0 5 80 5 0 0 0 0 0\ncpu0 1 2 3\ncpu1 1 2 3\nintr 5\n")
+    assert busy == 15 && total == 100 && cores == 2
+    assert parse_meminfo("MemTotal: 100 kB\nMemFree: 1 kB\nMemAvailable: 40 kB\nSwapTotal: 0 kB\n") == (102400, 40960, 0, 0)
+    let p = parse_pid_stat("42 (a (b) c) S 1 1 1 0 -1 0 0 0 0 0 7 3 0 0 20 0 1 0 5 1000 25 1 1 1")
+    assert p == .Some(("a (b) c", 10, 102400))
+    assert parse_pid_stat("garbage") is .None
+    assert local_addresses("  |-- 127.0.0.1\n     /32 host LOCAL\n  |-- 10.0.0.5\n     /32 host LOCAL\n  |-- 10.0.0.255\n     /32 link BROADCAST\n") == ["10.0.0.5"]
+    assert hex_le_ip("0000A8C0") == 0xC0A80000
+}
+
+test "a live reading is plausible" {
+    if std.os.target() is .Linux {
+        provide { std.sys.SystemFs, Unix } {
+            let r = reading(true)
+            assert r.cores >= 1 && r.ticks > 0 && r.mem_total > r.mem_used && r.mem_used > 0 && r.uptime > 0
+            assert r.procs.len() > 0
+        }
+    }
+}

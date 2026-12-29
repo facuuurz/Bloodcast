@@ -1,0 +1,172 @@
+/// A compact index of the names under the home folder.
+///
+/// Every path lives in one text buffer, relative to the root, with a table of start offsets.
+/// That keeps a few hundred thousand entries in a few megabytes, and a search never allocates
+/// per candidate.
+namespace bloodcast.files
+
+pub struct Index {
+    pub root: str = ""
+    priv text: str = ""
+    priv starts: Vec<u32> = []
+    priv dirs: Vec<bool> = []
+    /// Whether the walk stopped at `MAX_ENTRIES`.
+    pub full: bool = false
+}
+
+pub const MAX_ENTRIES: u64 = 300_000
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Files, Folders, Extension }
+
+/// Folders that hold generated or cached files nobody searches for by name.
+priv const SKIP: [str; 14] = ["node_modules", "target", "__pycache__", "venv", "site-packages", "AppData", "Library", "$$RECYCLE.BIN", "Cache", "Caches", "obj", "dist-packages", "vendor", "go"]
+
+pub fn Index.len(ix: Index) -> u64 { ix.starts.len() }
+
+pub fn Index.push(mut ix: Index, rel: str, dir: bool) {
+    ix.starts.push(ix.text.len().to_u32())
+    ix.dirs.push(dir)
+    ix.text.push(rel)
+}
+
+pub fn Index.path(ix: Index, i: u64) -> str {
+    let from = ix.starts[i].to_u64()
+    let to = if i + 1 < ix.starts.len() { ix.starts[i + 1].to_u64() } else { ix.text.len() }
+    ix.text[from..to].clone()
+}
+
+pub fn Index.is_dir(ix: Index, i: u64) -> bool { ix.dirs[i] }
+
+/// Walks breadth first, so shallow files are present even when the limit cuts the walk short.
+/// Hidden entries and symbolic links are skipped.
+pub fn build(root: str, stop: || -> bool) -> Index needs { std.sys.Fs } {
+    let ix = Index { root: root.clone() }
+    let queue: Vec<str> = [""]
+    let at: u64 = 0
+    while at < queue.len() {
+        if at % 64 == 0 && stop() { break }
+        let rel = queue[at].clone()
+        at += 1
+        let dir = if rel.is_empty() { root.clone() } else { "$root/$rel" }
+        let entries = std.sys.Fs.list(dir) catch { _ => continue }
+        for e in entries {
+            if e.hidden || e.name.starts_with(".") { continue }
+            let path = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
+            match e.kind {
+                .Dir => {
+                    ix.push(path, true)
+                    let skip = false
+                    for s in SKIP { if e.name == s { skip = true } }
+                    if !skip && path.split("/").len() < 14 { queue.push(path) }
+                }
+                .File => ix.push(path, false)
+                _ => {}
+            }
+            if ix.len() >= MAX_ENTRIES || ix.text.len() > 3_000_000_000 { ix.full = true; return ix }
+        }
+    }
+    ix
+}
+
+pub struct Hit { pub index: u64, pub score: i64 }
+
+priv fn base_at(p: [u8]) -> u64 {
+    let i = p.len()
+    while i > 0 { if p[i - 1] == '/' { return i }; i -= 1 }
+    0
+}
+
+priv fn has_extension(p: [u8], exts: Vec<str>) -> bool {
+    for e in exts {
+        if p.len() <= e.len() + 1 { continue }
+        let from = p.len() - e.len()
+        if p[from - 1] != '.' { continue }
+        let same = true
+        for i in 0..e.len() { if std.text.ascii_lower(p[from + i]) != e.byte(i) { same = false; break } }
+        if same { return true }
+    }
+    false
+}
+
+/// The best `limit` entries for `query`. A match in the file name outranks one in its folders,
+/// and shorter paths win ties. In `Extension` mode the first word lists extensions (`pdf` or
+/// `png,jpg`) and the rest is an ordinary query.
+pub fn Index.search(ix: Index, mut m: fuzzy.Matcher, query: str, mode: Mode, limit: u64) -> Vec<Hit> {
+    let words: Vec<str> = []
+    for w in query.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    let exts: Vec<str> = []
+    if mode is .Extension {
+        if words.is_empty() { return [] }
+        for e in std.text.lower(words[0]).split(",") { let t = e.replace(".", ""); if !t.is_empty() { exts.push(t) } }
+        words.reverse()
+        let _ = try words.pop()
+        words.reverse()
+    } else if words.is_empty() {
+        return []
+    }
+    let best: Vec<Hit> = []
+    let bytes: [u8] = ix.text
+    let n = ix.starts.len()
+    for i in 0..n {
+        if ix.dirs[i] != (mode is .Folders) { continue }
+        let from = ix.starts[i].to_u64()
+        let to = if i + 1 < n { ix.starts[i + 1].to_u64() } else { bytes.len() }
+        let p = bytes[from..to]
+        if mode is .Extension && !has_extension(p, exts) { continue }
+        let base = p[base_at(p)..p.len()]
+        let score: i64 = 0
+        let all = true
+        for w in words {
+            if m.score_only(w, base) is .Some(s) { score += s * 2 + 40 } else if m.score_only(w, p) is .Some(s) { score += s } else { all = false; break }
+        }
+        if !all { continue }
+        score -= (p.len() / 16).to_i64()
+        if best.len() < limit {
+            best.push(Hit { index: i, score })
+        } else {
+            let low: u64 = 0
+            for j in 1..best.len() { if best[j].score < best[low].score { low = j } }
+            if best[low].score >= score { continue }
+            best[low] = Hit { index: i, score }
+        }
+    }
+    best.sort_by { a, b => if a.score == b.score { a.index.cmp(b.index) } else { b.score.cmp(a.score) } }
+    best
+}
+
+priv fn sample() -> Index {
+    let ix = Index { root: "/home/u" }
+    for p in ["Documents/informe final.pdf", "Documents/notes.txt", "Music/final countdown.mp3", "src/informe/main.rs", "photo.PNG"] { ix.push(p, false) }
+    ix.push("Documents", true)
+    ix.push("src/informe", true)
+    ix
+}
+
+test "file names outrank folders, and modes filter" {
+    let ix = sample()
+    let m = fuzzy.Matcher.new(.Smart)
+    let r = ix.search(mut m, "informe", .Files, 10)
+    assert r.len() == 2 && ix.path(r[0].index) == "Documents/informe final.pdf"
+    assert ix.search(mut m, "informe", .Folders, 10).len() == 1
+    assert ix.search(mut m, "png", .Extension, 10).len() == 1
+    assert ix.search(mut m, "pdf,mp3 final", .Extension, 10).len() == 2
+    assert ix.search(mut m, "pdf notes", .Extension, 10).len() == 0
+    assert ix.search(mut m, "", .Files, 10).len() == 0
+    assert ix.search(mut m, "n", .Files, 2).len() == 2
+}
+
+test "the walk skips hidden and generated folders" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h/a/node_modules/x")?
+        std.sys.Fs.make_dir_all("/h/.git")?
+        std.sys.write_text("/h/a/one.txt", "1")?
+        std.sys.write_text("/h/a/node_modules/x/two.txt", "2")?
+        std.sys.write_text("/h/.git/three.txt", "3")?
+        let ix = build("/h", { => false })
+        let all: Vec<str> = []
+        for i in 0..ix.len() { all.push(ix.path(i)) }
+        all.sort()
+        assert all == ["a", "a/node_modules", "a/one.txt"]
+    }
+}

@@ -1,0 +1,205 @@
+/// Windows readings and shell calls, bound directly to system DLLs with no C in between.
+/// Structures cross as byte buffers and are read at their documented 64-bit offsets.
+namespace bloodcast.win
+
+pub extern service Win {
+    @target(os: "windows")
+    priv fn system_times(@ptr mut idle: [u64], @ptr mut kernel: [u64], @ptr mut user: [u64]) -> i32 = "GetSystemTimes"
+    @target(os: "windows")
+    priv fn memory_status(@ptr mut out: [u8]) -> i32 = "GlobalMemoryStatusEx"
+    @target(os: "windows")
+    priv fn tick_count() -> u64 = "GetTickCount64"
+    @target(os: "windows")
+    priv fn cpu_count(group: u16) -> u32 = "GetActiveProcessorCount"
+    @target(os: "windows")
+    priv fn logical_drives() -> u32 = "GetLogicalDrives"
+    @target(os: "windows")
+    priv fn drive_type(@ptr root: [u16]) -> u32 = "GetDriveTypeW"
+    @target(os: "windows")
+    priv fn disk_free(@ptr root: [u16], @ptr mut avail: [u64], @ptr mut total: [u64], @ptr mut free: [u64]) -> i32 = "GetDiskFreeSpaceExW"
+    @target(os: "windows")
+    priv fn snapshot(flags: u32, pid: u32) -> u64 = "CreateToolhelp32Snapshot"
+    @target(os: "windows")
+    priv fn process_first(snap: u64, @ptr mut entry: [u8]) -> i32 = "Process32FirstW"
+    @target(os: "windows")
+    priv fn process_next(snap: u64, @ptr mut entry: [u8]) -> i32 = "Process32NextW"
+    @target(os: "windows")
+    priv fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess"
+    @target(os: "windows")
+    priv fn process_times(h: u64, @ptr mut created: [u64], @ptr mut exited: [u64], @ptr mut kernel: [u64], @ptr mut user: [u64]) -> i32 = "GetProcessTimes"
+    @target(os: "windows")
+    priv fn process_memory(h: u64, @ptr mut out: [u64], size: u32) -> i32 = "K32GetProcessMemoryInfo"
+    @target(os: "windows")
+    priv fn close_handle(h: u64) -> i32 = "CloseHandle"
+    @target(os: "windows")
+    priv fn if_table(@ptr mut out: [u8], @ptr mut size: [u32], order: i32) -> u32 = "GetIfTable"
+    @target(os: "windows")
+    priv fn ip_table(@ptr mut out: [u8], @ptr mut size: [u32], order: i32) -> u32 = "GetIpAddrTable"
+    @target(os: "windows")
+    priv fn clipboard_sequence() -> u32 = "GetClipboardSequenceNumber"
+    @target(os: "windows")
+    priv fn shell_execute(hwnd: u64, @ptr verb: [u16], @ptr file: [u16], params: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
+}
+
+/// `s` as NUL-terminated UTF-16.
+pub fn wide(s: str) -> Vec<u16> {
+    let out = std.utf16.utf8_to_utf16(s)
+    out.push(0)
+    out
+}
+
+priv fn u32_at(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}
+
+priv fn u64_at(b: [u8], at: u64) -> u64 { u32_at(b, at).to_u64() | (u32_at(b, at + 4).to_u64() << 32) }
+
+/// UTF-16 text at `at`, up to a NUL or `max` units.
+priv fn text_at(b: [u8], at: u64, max: u64) -> str {
+    let units: Vec<u16> = []
+    for i in 0..max {
+        let u = b[at + i * 2].to_u16() | (b[at + i * 2 + 1].to_u16() << 8)
+        if u == 0 { break }
+        units.push(u)
+    }
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+/// Changes whenever any program writes the clipboard; reading it opens nothing.
+pub fn clipboard_mark() -> u32 needs { Win } {
+    if std.os.target() is .Windows { return Win.clipboard_sequence() }
+    0
+}
+
+/// Opens a file, folder, URL or shortcut with its default program.
+pub fn open(path: str) -> bool needs { Win } {
+    if std.os.target() is .Windows { return Win.shell_execute(0, wide("open"), wide(path), 0, 0, 1) > 32 }
+    false
+}
+
+priv fn disks() -> Vec<bloodcast.sysinfo.Disk> needs { Win } {
+    let out: Vec<bloodcast.sysinfo.Disk> = []
+    let mask = Win.logical_drives()
+    for i in 0..26u32 {
+        if (mask >> i) & 1 == 0 { continue }
+        let root = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i.to_u64()..i.to_u64() + 1].clone()
+        root.push(":\\")
+        let w = wide(root)
+        // 3 is a fixed drive, 2 removable; network drives can block for seconds.
+        let kind = Win.drive_type(w)
+        if kind != 3 && kind != 2 { continue }
+        let avail: Vec<u64> = [0]
+        let total: Vec<u64> = [0]
+        let free: Vec<u64> = [0]
+        if Win.disk_free(w, mut avail, mut total, mut free) == 0 || total[0] == 0 { continue }
+        out.push(bloodcast.sysinfo.Disk { mount: root, used: total[0] - free[0], total: total[0] })
+    }
+    out
+}
+
+priv const ENTRY_SIZE: u64 = 568
+
+priv fn procs() -> Vec<bloodcast.sysinfo.Proc> needs { Win } {
+    let out: Vec<bloodcast.sysinfo.Proc> = []
+    let snap = Win.snapshot(2, 0)
+    if snap == 0 || snap == std.u64.MAX { return out }
+    let e: Vec<u8> = Vec.filled(ENTRY_SIZE, 0)
+    e[0] = (ENTRY_SIZE & 255).to_u8()
+    e[1] = (ENTRY_SIZE >> 8).to_u8()
+    let more = Win.process_first(snap, mut e) != 0
+    while more {
+        let pid = u32_at(e, 8)
+        if pid != 0 {
+            let p = bloodcast.sysinfo.Proc { pid: pid.to_u64(), name: text_at(e, 44, 260), ticks: 0, rss: 0 }
+            // PROCESS_QUERY_LIMITED_INFORMATION; protected processes refuse and stay at zero.
+            let h = Win.open_process(0x1000, 0, pid)
+            if h != 0 {
+                let a: Vec<u64> = [0]
+                let b: Vec<u64> = [0]
+                let k: Vec<u64> = [0]
+                let u: Vec<u64> = [0]
+                if Win.process_times(h, mut a, mut b, mut k, mut u) != 0 { p.ticks = k[0] + u[0] }
+                let m: Vec<u64> = Vec.filled(9, 0)
+                if Win.process_memory(h, mut m, 72) != 0 { p.rss = m[2] }
+                let _ = Win.close_handle(h)
+            }
+            out.push(move p)
+        }
+        more = Win.process_next(snap, mut e) != 0
+    }
+    let _ = Win.close_handle(snap)
+    out
+}
+
+priv const IF_ROW: u64 = 860
+
+priv fn nets() -> Vec<bloodcast.sysinfo.Net> needs { Win } {
+    let out: Vec<bloodcast.sysinfo.Net> = []
+    let size: Vec<u32> = [0]
+    let none: Vec<u8> = Vec.filled(4, 0)
+    let _ = Win.if_table(mut none, mut size, 0)
+    if size[0] < 4 { return out }
+    let t: Vec<u8> = Vec.filled(size[0].to_u64() + 4096, 0)
+    size[0] = t.len().to_u32()
+    if Win.if_table(mut t, mut size, 0) != 0 { return out }
+    let ipsize: Vec<u32> = [32768]
+    let ips: Vec<u8> = Vec.filled(32768, 0)
+    let have_ips = Win.ip_table(mut ips, mut ipsize, 0) == 0
+    for i in 0..u32_at(t, 0).to_u64() {
+        let at = 4 + i * IF_ROW
+        if at + IF_ROW > t.len() { break }
+        let index = u32_at(t, at + 512)
+        let kind = u32_at(t, at + 516)
+        // Skip loopback and adapters that are not operational; keep only ones holding an address,
+        // which drops the filter drivers Windows lists beside each real adapter.
+        if kind == 24 || u32_at(t, at + 544) < 4 || !have_ips { continue }
+        let addr = ""
+        for j in 0..u32_at(ips, 0).to_u64() {
+            let r = 4 + j * 24
+            if r + 24 > ips.len() { break }
+            if u32_at(ips, r + 4) == index && u32_at(ips, r) != 0 { addr = "${ips[r]}.${ips[r + 1]}.${ips[r + 2]}.${ips[r + 3]}" }
+        }
+        if addr.is_empty() { continue }
+        let n = std.num.min(u32_at(t, at + 600).to_u64(), 255)
+        let raw: Vec<u8> = t.slice(at + 604, at + 604 + n)
+        let name = std.text.from_utf8_lossy(raw).replace("\0", "")
+        out.push(bloodcast.sysinfo.Net { name, addr, rx: u32_at(t, at + 552).to_u64(), tx: u32_at(t, at + 576).to_u64() })
+    }
+    out
+}
+
+pub fn reading(with_procs: bool) -> bloodcast.sysinfo.Reading needs { Win } {
+    let r = bloodcast.sysinfo.Reading {}
+    if std.os.target() is .Windows {
+        let idle: Vec<u64> = [0]
+        let kernel: Vec<u64> = [0]
+        let user: Vec<u64> = [0]
+        if Win.system_times(mut idle, mut kernel, mut user) != 0 {
+            // Kernel time already counts idle time.
+            r.ticks = kernel[0] + user[0]
+            r.busy = r.ticks - idle[0]
+        }
+        r.cores = std.num.max(Win.cpu_count(0xFFFF).to_u64(), 1)
+        let m: Vec<u8> = Vec.filled(64, 0)
+        m[0] = 64
+        if Win.memory_status(mut m) != 0 {
+            r.mem_total = u64_at(m, 8)
+            r.mem_used = r.mem_total - u64_at(m, 16)
+            r.swap_total = u64_at(m, 24)
+            r.swap_used = r.swap_total - u64_at(m, 32)
+        }
+        r.uptime = Win.tick_count() / 1000
+        r.disks = disks()
+        r.nets = nets()
+        if with_procs { r.procs = procs() }
+    }
+    r
+}
+
+test "UTF-16 text round trips" {
+    let w = wide("ñ😀")
+    assert w.len() == 4 && w[3] == 0
+    let b: Vec<u8> = []
+    for u in w { b.push((u & 255).to_u8()); b.push((u >> 8).to_u8()) }
+    assert text_at(b, 0, 10) == "ñ😀"
+}
