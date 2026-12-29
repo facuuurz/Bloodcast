@@ -4,4 +4,4 @@ First release of Bloodcast, a native command launcher written in Blood.
 
 **Linux with X11:** unpack the archive and run `./bloodcast`. It needs a Vulkan driver and glibc 2.38 or newer.
 
-Compare your download with `SHA256SUMS.txt`. Known gaps are in [LIMITATIONS.md](https://github.com/facuuurz/Blood-Raycast/blob/main/docs/LIMITATIONS.md).
+Compare your download with `SHA256SUMS.txt`. Known gaps are in [LIMITATIONS.md](https://github.com/facuuurz/Bloodcast/blob/main/docs/LIMITATIONS.md).
