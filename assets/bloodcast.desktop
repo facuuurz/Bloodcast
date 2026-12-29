@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Bloodcast
+GenericName=Launcher
+Comment=Start applications and run commands from the keyboard
+Exec=bloodcast --show
+Icon=bloodcast
+Terminal=false
+Categories=Utility;
+Keywords=launcher;search;calculator;clipboard;

@@ -21,10 +21,40 @@ No Electron, no browser engine, no bundled runtime: one 5.3 MB program that uses
 
 Download the archive for your system from the [releases](../../releases), or from the artifacts of the latest [Actions run](../../actions), unpack it and run `bloodcast`. It starts hidden: press **Alt+Space**.
 
-* **Windows 10 and 11, x86-64.** The program is not signed, so SmartScreen may ask you to confirm the first start.
+* **Windows 10 and 11, x86-64.** The program is not signed, so Windows asks before the first start. See [below](#windows-protected-your-pc).
 * **Linux, x86-64, X11.** Needs glibc 2.38 or newer and a Vulkan driver. On Wayland, bind a key to `bloodcast toggle` in your compositor. See [limitations](docs/LIMITATIONS.md).
 
+Drag the window by the empty parts of its top or bottom bar. It opens where you left it.
+
 To build it yourself, see [building](docs/BUILDING.md).
+
+### Windows protected your PC
+
+SmartScreen shows this message for programs that have no signature and that few people have downloaded yet. Bloodcast is both. The message does not mean that something was found in the file.
+
+First check that your download is the one published here. In PowerShell, compare this with the line for the same file in `SHA256SUMS.txt`, next to the download:
+
+```powershell
+Get-FileHash .\bloodcast-0.1.0-windows-x86_64.zip
+```
+
+If they match, unpack it, start `bloodcast.exe`, choose **More info** and then **Run anyway**. If they do not match, delete the file.
+
+### On Linux
+
+To check the download, run this in its folder, with `SHA256SUMS.txt` beside it:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS.txt
+```
+
+The archive has an icon and a menu entry. To install them, from the unpacked folder:
+
+```sh
+mkdir -p ~/.local/share/applications ~/.local/share/icons/hicolor/scalable/apps
+sed "s|^Exec=bloodcast|Exec=\"$PWD/bloodcast\"|" bloodcast.desktop > ~/.local/share/applications/bloodcast.desktop
+cp bloodcast.svg ~/.local/share/icons/hicolor/scalable/apps/
+```
 
 ## Keys
 

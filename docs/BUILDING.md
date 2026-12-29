@@ -16,7 +16,7 @@ blood build bloodcast.main -o bloodcast.exe
 
 ```sh
 sudo apt install clang-19 lld-19 patchelf mesa-vulkan-drivers libwayland-dev libfreetype-dev libharfbuzz-dev \
-  libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-randr0-dev libxcb-xfixes0-dev
+  libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev
 # wgpu-native v29: copy include/webgpu to /usr/local/include and libwgpu_native.so to /usr/local/lib
 export BLOOD_CC=clang-19
 blood build bloodcast.main -o bloodcast
@@ -28,8 +28,12 @@ blood build bloodcast.main -o bloodcast
 
 | Command | Checks |
 |---|---|
-| `blood test` | 61 tests: every tool, the ranking, the keyboard rules, storage, the extension sandbox, and one frame of every page in every theme |
-| `scripts/linux-smoke.sh ./bloodcast` | The real program on a virtual X11 desktop, driven by the keyboard |
-| `pwsh -File scripts/windows-smoke.ps1` | The same on a Windows desktop |
+| `blood test` | 66 tests: every tool, the ranking, the keyboard rules, dragging, storage, the extension sandbox, and one frame of every page in every theme |
+| `scripts/linux-smoke.sh ./bloodcast` | The real program on a virtual X11 desktop, driven by the keyboard and the mouse, with and without a compositor |
+| `pwsh -File scripts/windows-smoke.ps1` | The same on a Windows desktop. On CI, also every theme at 100 % and 150 %, and the icon inside the program |
 
-All three run on every push.
+All three run on every push. The desktop tests use a light background, because a dark one hides whatever is drawn around the panel by mistake.
+
+## Icon
+
+`assets/bloodcast.svg` is the drawing, and `assets/bloodcast-small.svg` a simpler one for 32 pixels and less. `scripts/make-icon.sh` turns them into the `.ico` that `package.blood` puts into the Windows program.
