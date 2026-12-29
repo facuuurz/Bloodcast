@@ -1,0 +1,288 @@
+/// Dedicated Ollama client. Never exposed to Lua or to the general HTTP command.
+namespace bloodcast.ai
+
+pub struct Request {
+    pub token: u64
+    pub model: str
+    pub probe: bool = false
+    pub system: str = ""
+    pub input: str = ""
+    pub previous_input: str = ""
+    pub previous_answer: str = ""
+    pub timeout_s: u64 = 90
+    pub context: u64 = 4096
+    pub predict: u64 = 512
+    pub temp: u64 = 3
+    pub keep: bool = false
+}
+
+/// Chat emits deltas followed by one terminal event. A probe only emits the terminal event.
+pub struct Event {
+    pub token: u64
+    pub finished: bool = true
+    pub error: str = ""
+    pub text: str = ""
+    pub models: Vec<str> = []
+}
+
+priv struct Problem { reason: str }
+priv const BAD: str = "Malformed or incomplete Ollama response"
+priv const REMOTE: str = "Cannot verify a local Qwen3 model. Check Settings."
+priv const BIG: str = "Ollama response exceeded the safety limit"
+
+@derive(std.Json)
+priv struct Details { format: str = "", family: str = "", remote_host: str = "", remote_model: str = "" }
+@derive(std.Json)
+priv struct Tag {
+    name: str
+    model: str = ""
+    digest: str = ""
+    size: u64 = 0
+    details: Details = Details {}
+    remote_host: str = ""
+    remote_model: str = ""
+}
+@derive(std.Json)
+priv struct Tags { models: Vec<Tag> }
+@derive(std.Json)
+priv struct Info { @std.Json(rename: "general.architecture") architecture: str }
+@derive(std.Json)
+priv struct Show {
+    details: Details
+    model_info: Info
+    capabilities: Vec<str>
+    remote_host: str = ""
+    remote_model: str = ""
+}
+@derive(std.Json)
+priv struct Version { version: str }
+@derive(std.Json)
+priv struct Selection { model: str }
+@derive(std.Json)
+priv struct Message { role: str, content: str }
+@derive(std.Json)
+priv struct Frame {
+    model: str
+    message: Message
+    done: bool
+    error: str = ""
+    remote_host: str = ""
+    remote_model: str = ""
+}
+@derive(std.Json)
+priv struct Options { num_ctx: u64, num_predict: u64, temperature: f64 }
+@derive(std.Json)
+priv struct Body {
+    model: str
+    messages: Vec<Message>
+    options: Options
+    keep_alive: str
+    stream: bool = true
+    think: bool = false
+}
+
+priv fn supported(name: str) -> bool {
+    name == "qwen3:0.6b" || name == "qwen3:1.7b" || name == "qwen3:4b" || name == "qwen3:8b"
+}
+
+priv fn native_details(d: Details) -> bool {
+    d.format == "gguf" && d.family == "qwen3" && d.remote_host.is_empty() && d.remote_model.is_empty()
+}
+
+priv fn local_tag(t: Tag) -> bool {
+    if !supported(t.name) || (!t.model.is_empty() && t.model != t.name) || t.size < 100_000_000 || t.digest.len() != 64 { return false }
+    for i in 0..64 {
+        let b = t.digest.byte(i)
+        if !(b >= 'a' && b <= 'f' || b >= '0' && b <= '9') { return false }
+    }
+    native_details(t.details) && t.remote_host.is_empty() && t.remote_model.is_empty()
+}
+
+priv fn verified(s: Show) -> bool {
+    if !native_details(s.details) || !s.remote_host.is_empty() || !s.remote_model.is_empty() || s.model_info.architecture != "qwen3" { return false }
+    for c in s.capabilities { if c == "completion" { return true } }
+    false
+}
+
+priv fn body(q: Request) -> str fails { Problem } {
+    if !supported(q.model) || q.input.trim().is_empty() || q.input.len() > 16_384 || q.system.len() > 4096 ||
+        q.context < 1024 || q.context > 8192 || q.predict == 0 || q.predict > 2048 || q.temp > 10 {
+        fail Problem { reason: "Check AI settings and input length" }
+    }
+    let messages: Vec<Message> = [Message { role: "system", content: q.system.clone() }]
+    // A conservative byte budget for prior turns. No transcript is ever written to disk.
+    if !q.previous_input.is_empty() && !q.previous_answer.is_empty() &&
+        q.previous_input.len() + q.previous_answer.len() + q.input.len() + q.system.len() + q.predict + 128 <= q.context {
+        messages.push(Message { role: "user", content: q.previous_input.clone() })
+        messages.push(Message { role: "assistant", content: q.previous_answer.clone() })
+    }
+    messages.push(Message { role: "user", content: q.input.clone() })
+    let options = Options { num_ctx: q.context, num_predict: q.predict, temperature: q.temp.to_f64() / 10.0 }
+    std.json.encode(Body { model: q.model.clone(), messages, options, keep_alive: if q.keep { "5m" } else { "0s" } })
+}
+
+/// Byte-oriented framing keeps split UTF-8 sequences intact until the whole line is available.
+priv struct Decoder {
+    line: Vec<u8> = []
+    bytes: u64 = 0
+    frames: u64 = 0
+    ended: bool = false
+    visible: bool = false
+}
+
+priv fn Decoder.flush(mut d: Decoder, q: Request, done: std.sync.Channel<Event>) fails { Problem } {
+    if d.line.is_empty() { return }
+    if d.ended { fail Problem { reason: BAD } }
+    let text = std.bytes.to_str(d.line.view_of()) catch { _ => fail Problem { reason: BAD } }
+    let f = std.json.decode<Frame>(text) catch { _ => fail Problem { reason: BAD } }
+    d.line.clear()
+    if !f.error.is_empty() || !f.remote_host.is_empty() || !f.remote_model.is_empty() || f.model != q.model || f.message.role != "assistant" {
+        fail Problem { reason: BAD }
+    }
+    d.ended = f.done
+    d.bytes += f.message.content.len()
+    d.frames += 1
+    if d.bytes > 65_536 || d.frames > 4096 { fail Problem { reason: BIG } }
+    if !f.message.content.is_empty() {
+        if !f.message.content.trim().is_empty() { d.visible = true }
+        let _ = done.send(Event { token: q.token, text: f.message.content.clone(), finished: false })
+    }
+}
+
+priv fn Decoder.feed(mut d: Decoder, bytes: [u8], q: Request, done: std.sync.Channel<Event>) fails { Problem } {
+    for b in bytes {
+        if b == '\n' { d.flush(q, done)? }
+        else {
+            if d.line.len() >= 65_536 { fail Problem { reason: BIG } }
+            d.line.push(b)
+        }
+    }
+}
+
+priv enum Endpoint { Version, Tags, Show, Running, Chat }
+
+priv fn request(endpoint: Endpoint, q: Request) -> http.ClientRequest fails { Problem } {
+    let host = "http://127.0.0.1:11434/api"
+    let req = match endpoint {
+        .Version => http.ClientRequest.get("$host/version")
+        .Tags => http.ClientRequest.get("$host/tags")
+        .Running => http.ClientRequest.get("$host/ps")
+        .Show => http.ClientRequest.post("$host/show").with_json(Selection { model: q.model.clone() })
+        .Chat => http.ClientRequest.post("$host/chat").with_json_body(body(q)?)
+    }
+    let ms = if endpoint is .Chat { q.timeout_s * 1000 } else { std.num.min(q.timeout_s * 1000, 5000u64) }
+    req.with_timeout(http.ClientTimeout { connect_ms: 1000, headers_ms: ms, idle_ms: ms, total_ms: ms })
+}
+
+priv fn problem(e: http.ClientError) -> Problem {
+    if e is .Request { kind: .Cancelled, .. } { return Problem { reason: "Cancelled" } }
+    if e is .Request { kind: .Timeout { .. }, .. } { return Problem { reason: "Timed out" } }
+    if e is .Request { kind: .Connect { .. }, .. } { return Problem { reason: "Unavailable. Start Ollama locally." } }
+    Problem { reason: BAD }
+}
+
+priv fn exchange(endpoint: Endpoint, q: Request, done: std.sync.Channel<Event>, tok: std.tasks.CancelToken) -> str
+    needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { Problem } {
+    let req = request(endpoint, q)?
+    let config = http.StreamConfig { allow_http: true, allow_private_ips: true, max_head_bytes: 16_384, max_body_bytes: .Some(2_097_152) }
+    let stream = http.HttpStream.open_with_cancel(req, config, tok) catch { e => fail problem(e) }
+    defer http.HttpStream.close(move stream)
+    if stream.status() != 200 { fail Problem { reason: "Ollama HTTP ${stream.status()}" } }
+    if !(endpoint is .Chat) {
+        let bytes = stream.read_all_bytes_with_cancel(tok) catch { e => fail problem(e) }
+        let text = std.bytes.to_str(bytes.view_of()) catch { _ => fail Problem { reason: BAD } }
+        return text.clone()
+    }
+    let d = Decoder {}
+    loop {
+        let chunk = stream.next_chunk_with_cancel(tok) catch { e => fail problem(e) }
+        let .Some(bytes) = chunk else { break }
+        d.feed(bytes.view_of(), q, done)?
+    }
+    d.flush(q, done)?
+    if !d.ended || !d.visible { fail Problem { reason: BAD } }
+    ""
+}
+
+/// Probe all eligible tags, but always repeat the tag and show checks immediately before a chat.
+/// A probe cannot warm up an inference runner. Only the last exchange carries user text.
+priv fn perform(q: Request, done: std.sync.Channel<Event>, tok: std.tasks.CancelToken) -> Event
+    needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { Problem } {
+    if q.timeout_s < 1 || q.timeout_s > 300 { fail Problem { reason: "Check AI timeout" } }
+    if !q.probe && !supported(q.model) { fail Problem { reason: REMOTE } }
+    let result = Event { token: q.token }
+    if q.probe {
+        let version = exchange(.Version, q, done, tok)?
+        let v = std.json.decode<Version>(version) catch { _ => fail Problem { reason: BAD } }
+        if v.version.is_empty() || v.version.len() > 64 { fail Problem { reason: BAD } }
+        let running = exchange(.Running, q, done, tok)?
+        let ps = std.json.decode<Tags>(running) catch { _ => fail Problem { reason: BAD } }
+        result.text = "Ollama connected · ${ps.models.len()} loaded"
+    }
+    let raw = exchange(.Tags, q, done, tok)?
+    let tags = std.json.decode<Tags>(raw) catch { _ => fail Problem { reason: BAD } }
+    if tags.models.len() > 4096 { fail Problem { reason: BIG } }
+    let seen: Vec<str> = []
+    for tag in tags.models {
+        if !supported(tag.name) || (!q.probe && tag.name != q.model) { continue }
+        for name in seen { if name == tag.name { fail Problem { reason: REMOTE } } }
+        seen.push(tag.name.clone())
+        if !local_tag(tag) { continue }
+        let probe = Request { token: q.token, model: tag.name.clone(), timeout_s: q.timeout_s, probe: true }
+        let info = exchange(.Show, probe, done, tok)?
+        let show = std.json.decode<Show>(info) catch { _ => continue }
+        if verified(show) { result.models.push(tag.name.clone()) }
+    }
+    if q.probe {
+        if result.models.is_empty() { result.text = "Connected · no verified local Qwen3" }
+        return result
+    }
+    if result.models.len() != 1 { fail Problem { reason: REMOTE } }
+    let _ = exchange(.Chat, q, done, tok)?
+    result
+}
+
+/// No idle polling. A watcher exists only during an active operation and interrupts even a
+/// blocked read. Tokens increase across jobs, so a cancellation racing the next job is retained.
+pub fn serve(jobs: std.sync.Channel<Request>, done: std.sync.Channel<Event>, cancel: std.sync.Channel<u64>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    let cancelled: u64 = 0
+    loop {
+        let q = jobs.recv() catch { _ => return }
+        if jobs.is_closed() { return }
+        while (cancel.try_recv()).ok() is .Some(id) { cancelled = std.num.max(cancelled, id) }
+        if q.token <= cancelled {
+            let _ = done.send(Event { token: q.token, error: "Cancelled" })
+            continue
+        }
+        cancelled = std.num.max(cancelled, run(q, jobs, done, cancel))
+    }
+}
+
+priv fn run(q: Request, jobs: std.sync.Channel<Request>, done: std.sync.Channel<Event>, cancel: std.sync.Channel<u64>) -> u64
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    let complete = std.sync.WaitFlag.new()
+    let observed = std.sync.Atomic.new<u64>(0u64)
+    let id = q.token
+    scope {
+        let tok = std.tasks.scope_token()
+        let watcher = fork {
+            let stop: u64 = 0
+            while !complete.wait_timeout(20_000_000) {
+                if jobs.is_closed() { tok.cancel(); break }
+                while (cancel.try_recv()).ok() is .Some(x) { stop = std.num.max(stop, x) }
+                if stop >= id { tok.cancel(); break }
+            }
+            observed.store(stop, std.sync.Ordering.Release)
+        }
+        let reply = provide { http.TlsNone, http.LiteralLookup } {
+            perform(q, done, tok) catch { p => Event { token: id, error: p.reason.clone() } }
+        }
+        complete.notify_all()
+        let _ = std.tasks.Task.join<(), std.tasks.NoError>(move watcher)
+        let _ = done.send(move reply)
+        ()
+    }
+    complete.close()
+    observed.load(std.sync.Ordering.Acquire)
+}
