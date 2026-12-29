@@ -1,0 +1,252 @@
+/// Global shortcut and clipboard-change events on X11, spoken straight to libxcb from Blood.
+///
+/// `pkg/ui` 0.0.26 leaves `register_hotkey` empty on Linux, so Bloodcast opens a second, tiny X
+/// connection of its own: it grabs one key on the root window and asks XFixes to report when the
+/// CLIPBOARD selection changes owner. The connection's socket is handed to the UI loop, which
+/// sleeps until an event arrives; nothing here polls.
+namespace bloodcast.x11
+
+@repr(C)
+@derive(Copy)
+priv struct RootIter { data: u64, rem: i32, index: i32 }
+
+@repr(C)
+@derive(Copy)
+priv struct Cookie { sequence: u32 }
+
+pub extern service Xcb {
+    @target(os: "linux")
+    priv fn connect(name: u64, mut screen: i32) -> u64 = "xcb_connect"
+    @target(os: "linux")
+    priv fn disconnect(c: u64) = "xcb_disconnect"
+    @target(os: "linux")
+    priv fn has_error(c: u64) -> i32 = "xcb_connection_has_error"
+    @target(os: "linux")
+    priv fn socket(c: u64) -> i32 = "xcb_get_file_descriptor"
+    @target(os: "linux")
+    priv fn setup(c: u64) -> u64 = "xcb_get_setup"
+    @target(os: "linux")
+    priv fn roots(setup: u64) -> RootIter = "xcb_setup_roots_iterator"
+    @target(os: "linux")
+    priv fn grab_key(c: u64, owner_events: u8, win: u32, mods: u16, key: u8, pointer_mode: u8, keyboard_mode: u8) -> Cookie = "xcb_grab_key_checked"
+    @target(os: "linux")
+    priv fn ungrab_key(c: u64, key: u8, win: u32, mods: u16) -> Cookie = "xcb_ungrab_key"
+    @target(os: "linux")
+    priv fn request_check(c: u64, move cookie: Cookie) -> u64 = "xcb_request_check"
+    @target(os: "linux")
+    priv fn flush(c: u64) -> i32 = "xcb_flush"
+    @target(os: "linux")
+    priv fn poll_event(c: u64) -> u64 = "xcb_poll_for_event"
+    @target(os: "linux")
+    priv fn keymap(c: u64, first: u8, count: u8) -> Cookie = "xcb_get_keyboard_mapping"
+    @target(os: "linux")
+    priv fn keymap_reply(c: u64, move cookie: Cookie, err: u64) -> u64 = "xcb_get_keyboard_mapping_reply"
+    @target(os: "linux")
+    priv fn keymap_syms(reply: u64) -> u64 = "xcb_get_keyboard_mapping_keysyms"
+    @target(os: "linux")
+    priv fn keymap_len(reply: u64) -> i32 = "xcb_get_keyboard_mapping_keysyms_length"
+    @target(os: "linux")
+    priv fn intern_atom(c: u64, only_if_exists: u8, len: u16, @ptr name: [u8]) -> Cookie = "xcb_intern_atom"
+    @target(os: "linux")
+    priv fn intern_atom_reply(c: u64, move cookie: Cookie, err: u64) -> u64 = "xcb_intern_atom_reply"
+    @target(os: "linux")
+    priv fn xfixes_version(c: u64, major: u32, minor: u32) -> Cookie = "xcb_xfixes_query_version"
+    @target(os: "linux")
+    priv fn xfixes_version_reply(c: u64, move cookie: Cookie, err: u64) -> u64 = "xcb_xfixes_query_version_reply"
+    @target(os: "linux")
+    priv fn xfixes_select(c: u64, win: u32, selection: u32, mask: u32) -> Cookie = "xcb_xfixes_select_selection_input"
+    @target(os: "linux")
+    priv fn query_tree(c: u64, win: u32) -> Cookie = "xcb_query_tree"
+    @target(os: "linux")
+    priv fn query_tree_reply(c: u64, move cookie: Cookie, err: u64) -> u64 = "xcb_query_tree_reply"
+    @target(os: "linux")
+    priv fn tree_children(reply: u64) -> u64 = "xcb_query_tree_children"
+    @target(os: "linux")
+    priv fn tree_len(reply: u64) -> i32 = "xcb_query_tree_children_length"
+    @target(os: "linux")
+    priv fn get_property(c: u64, delete: u8, win: u32, prop: u32, kind: u32, offset: u32, len: u32) -> Cookie = "xcb_get_property"
+    @target(os: "linux")
+    priv fn get_property_reply(c: u64, move cookie: Cookie, err: u64) -> u64 = "xcb_get_property_reply"
+    @target(os: "linux")
+    priv fn property_value(reply: u64) -> u64 = "xcb_get_property_value"
+    @target(os: "linux")
+    priv fn property_len(reply: u64) -> i32 = "xcb_get_property_value_length"
+    @target(os: "linux")
+    priv fn change_property(c: u64, mode: u8, win: u32, prop: u32, kind: u32, format: u8, len: u32, @ptr data: [u32]) -> Cookie = "xcb_change_property"
+    @target(os: "linux")
+    priv fn copy_in(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "memcpy"
+    @target(os: "linux")
+    priv fn release(p: u64) = "free"
+}
+
+/// What woke the connection.
+@derive(Copy, Eq, Show)
+pub enum Event { Hotkey, Clipboard }
+
+/// An open connection. `conn == 0` means no X server (Wayland-only session, or not Linux).
+@derive(Copy)
+pub struct Link {
+    pub conn: u64 = 0
+    pub fd: i32 = -1
+    priv root: u32 = 0
+    priv keycode: u8 = 0
+    priv mods: u16 = 0
+}
+
+/// CapsLock and NumLock combinations that must not break the shortcut.
+priv const LOCKS: [u16; 4] = [0, 2, 16, 18]
+
+priv fn u32_at(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}
+
+pub fn Link.none() -> Link { Link {} }
+
+pub fn Link.is_open(l: Link) -> bool { l.conn != 0 }
+
+pub fn connect() -> Link needs { Xcb } {
+    if !(std.os.target() is .Linux) { return Link {} }
+    let screen: i32 = 0
+    let c = Xcb.connect(0, mut screen)
+    if c == 0 { return Link {} }
+    if Xcb.has_error(c) != 0 { Xcb.disconnect(c); return Link {} }
+    let it = Xcb.roots(Xcb.setup(c))
+    let raw: Vec<u8> = Vec.filled(4, 0)
+    let _ = Xcb.copy_in(mut raw, it.data, 4)
+    Link { conn: c, fd: Xcb.socket(c), root: u32_at(raw, 0) }
+}
+
+/// Finds the keycode that types `keysym` with the current layout; `0` when no key does.
+priv fn keycode_of(l: Link, keysym: u32) -> u8 needs { Xcb } {
+    let hdr: Vec<u8> = Vec.filled(40, 0)
+    let _ = Xcb.copy_in(mut hdr, Xcb.setup(l.conn), 40)
+    let first = hdr[34]
+    let last = hdr[35]
+    if last < first { return 0 }
+    let count = last - first + 1
+    let r = Xcb.keymap_reply(l.conn, Xcb.keymap(l.conn, first, count), 0)
+    if r == 0 { return 0 }
+    let n = Xcb.keymap_len(r).to_u64()
+    let syms: Vec<u8> = Vec.filled(n * 4 + 4, 0)
+    let _ = Xcb.copy_in(mut syms, Xcb.keymap_syms(r), n * 4)
+    Xcb.release(r)
+    let per = n / count.to_u64()
+    if per == 0 { return 0 }
+    // Column 0 is the unshifted key, so prefer it over shifted or AltGr columns.
+    for col in 0..per {
+        for k in 0..count.to_u64() {
+            if u32_at(syms, (k * per + col) * 4) == keysym { return first + k.to_u8() }
+        }
+    }
+    0
+}
+
+/// Grabs `keysym` with X modifier mask `mods` everywhere. `false` when another program holds it.
+pub fn Link.grab(mut l: Link, keysym: u32, mods: u16) -> bool needs { Xcb } {
+    if l.conn == 0 { return false }
+    l.ungrab()
+    let code = keycode_of(l, keysym)
+    if code == 0 { return false }
+    for lock in LOCKS {
+        let err = Xcb.request_check(l.conn, Xcb.grab_key(l.conn, 0, l.root, mods | lock, code, 1, 1))
+        if err != 0 {
+            Xcb.release(err)
+            l.keycode = code
+            l.mods = mods
+            l.ungrab()
+            return false
+        }
+    }
+    l.keycode = code
+    l.mods = mods
+    let _ = Xcb.flush(l.conn)
+    true
+}
+
+pub fn Link.ungrab(mut l: Link) needs { Xcb } {
+    if l.conn == 0 || l.keycode == 0 { return }
+    for lock in LOCKS { let _ = Xcb.ungrab_key(l.conn, l.keycode, l.root, l.mods | lock) }
+    let _ = Xcb.flush(l.conn)
+    l.keycode = 0
+}
+
+priv fn atom(l: Link, name: str) -> u32 needs { Xcb } {
+    let r = Xcb.intern_atom_reply(l.conn, Xcb.intern_atom(l.conn, 0, name.len().to_u16(), name), 0)
+    if r == 0 { return 0 }
+    let raw: Vec<u8> = Vec.filled(12, 0)
+    let _ = Xcb.copy_in(mut raw, r, 12)
+    Xcb.release(r)
+    u32_at(raw, 8)
+}
+
+priv const ATOM_ATOM: u32 = 4
+priv const ATOM_WM_NAME: u32 = 39
+
+priv fn has_title(l: Link, win: u32, title: str) -> bool needs { Xcb } {
+    let r = Xcb.get_property_reply(l.conn, Xcb.get_property(l.conn, 0, win, ATOM_WM_NAME, 0, 0, 64), 0)
+    if r == 0 { return false }
+    let n = Xcb.property_len(r).to_u64()
+    let raw: Vec<u8> = Vec.filled(n + 1, 0)
+    if n > 0 { let _ = Xcb.copy_in(mut raw, Xcb.property_value(r), n) }
+    Xcb.release(r)
+    std.bytes.eq(raw.view_of()[0..n], title)
+}
+
+/// Removes the title bar from the hidden top-level window called `title` and marks it as a
+/// utility window, which keeps it out of the task bar. `pkg/ui` opens panels with an alpha
+/// channel but never tells the window manager to leave them undecorated. Call it before the
+/// window is first shown: a window manager reads these hints when it maps the window.
+pub fn Link.undecorate(l: Link, title: str) -> bool needs { Xcb } {
+    if l.conn == 0 { return false }
+    let r = Xcb.query_tree_reply(l.conn, Xcb.query_tree(l.conn, l.root), 0)
+    if r == 0 { return false }
+    let n = Xcb.tree_len(r).to_u64()
+    let raw: Vec<u8> = Vec.filled(n * 4 + 4, 0)
+    if n > 0 { let _ = Xcb.copy_in(mut raw, Xcb.tree_children(r), n * 4) }
+    Xcb.release(r)
+    let done = false
+    for i in 0..n {
+        let win = u32_at(raw, i * 4)
+        if !has_title(l, win, title) { continue }
+        let hints = atom(l, "_MOTIF_WM_HINTS")
+        let _ = Xcb.change_property(l.conn, 0, win, hints, hints, 32, 5, [2, 0, 0, 0, 0])
+        let _ = Xcb.change_property(l.conn, 0, win, atom(l, "_NET_WM_WINDOW_TYPE"), ATOM_ATOM, 32, 1, [atom(l, "_NET_WM_WINDOW_TYPE_UTILITY")])
+        done = true
+    }
+    let _ = Xcb.flush(l.conn)
+    done
+}
+
+/// Asks XFixes for an event each time a program takes the CLIPBOARD selection.
+pub fn Link.watch_clipboard(l: Link) -> bool needs { Xcb } {
+    if l.conn == 0 { return false }
+    let v = Xcb.xfixes_version_reply(l.conn, Xcb.xfixes_version(l.conn, 5, 0), 0)
+    if v == 0 { return false }
+    Xcb.release(v)
+    let _ = Xcb.xfixes_select(l.conn, l.root, atom(l, "CLIPBOARD"), 1)
+    let _ = Xcb.flush(l.conn)
+    true
+}
+
+/// Takes the next pending event, skipping ones Bloodcast does not use.
+pub fn Link.next(l: Link) -> Option<Event> needs { Xcb } {
+    if l.conn == 0 { return .None }
+    loop {
+        let e = Xcb.poll_event(l.conn)
+        if e == 0 { return .None }
+        let head: Vec<u8> = Vec.filled(4, 0)
+        let _ = Xcb.copy_in(mut head, e, 4)
+        Xcb.release(e)
+        let kind = head[0] & 127
+        if kind == 2 { return .Some(.Hotkey) }
+        // Core events stop at 34; the only extension this connection enables is XFixes.
+        if kind >= 64 { return .Some(.Clipboard) }
+    }
+}
+
+pub fn Link.close(mut l: Link) needs { Xcb } {
+    if l.conn == 0 { return }
+    l.ungrab()
+    Xcb.disconnect(l.conn)
+    l = Link {}
+}

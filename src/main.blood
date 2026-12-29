@@ -1,0 +1,56 @@
+namespace bloodcast
+
+@derive(Copy, Eq)
+pub enum Msg { X11, Hide, Quit, Tick }
+
+pub struct State { visible: bool = false, link: bloodcast.x11.Link = bloodcast.x11.Link.none(), shows: u64 = 0, clips: u64 = 0, last: str = "", host: u64 = 0 }
+
+fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let kind = ui.app.WindowKind.FloatingPanel { size: ui.Size { w: 760.0, h: 480.0 }, origin: .Some(ui.app.Point.new(340.0, 180.0)), focus: .Activating, visible: s.visible }
+    sh.window_with(ui.app.MAIN, "Bloodcast", ui.app.WindowSpec { kind })
+    if s.link.fd >= 0 { sh.fd(s.link.fd, .X11) }
+}
+
+fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x161618, 0.97)), radius: 14.0, pad: ui.Insets.all(24.0), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.12)) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: st }) { mut v =>
+        v.text("t", "shown ${s.shows} clips ${s.clips}: ${s.last}", ui.StyleId.none())
+    }
+    v.key(.Escape, ui.Mods {}, .Hide)
+    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, bloodcast.x11.Xcb } {
+        let s = State {}
+        s.link = bloodcast.x11.connect()
+        let ok = s.link.grab(32, 8)
+        let w = s.link.watch_clipboard()
+        dbg((s.link.fd, ok, w))
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        while r.next(mut s, shell, draw, { mut s, move m, mut cmds =>
+            match m {
+                .X11 => {
+                    while s.link.next() is .Some(e) {
+                        match e {
+                            .Hotkey => { s.visible = !s.visible; if s.visible { s.shows += 1 } }
+                            .Clipboard => {
+                                s.clips += 1
+                                let buf: Vec<u8> = Vec.filled(4096, 0)
+                                let n = ui.WindowHost.clipboard_read(s.host, mut buf)
+                                dbg(n)
+                                s.last = std.text.from_utf8_lossy(buf.view_of()[0..std.num.min(n, 4096)])
+                            }
+                        }
+                    }
+                }
+                .Hide => s.visible = false
+                .Quit => cmds.quit()
+                .Tick => {}
+            }
+        }) { if s.host == 0 { s.host = r.window_handle(ui.app.MAIN); dbg(s.link.undecorate("Bloodcast")) } }
+        r.close()
+        s.link.close()
+    }
+    0
+}

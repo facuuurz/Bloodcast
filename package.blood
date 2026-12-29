@@ -1,0 +1,44 @@
+/// Bloodcast: a native command launcher written in Blood.
+Package {
+    name: "bloodcast"
+    version: "0.1.0"
+    src: "src"
+    entry: "bloodcast.main"
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.app", source: .Blood, allow_ffi: true }, Dep { name: "motion", source: .Blood }, Dep { name: "fuzzy", source: .Blood }, Dep { name: "regex", source: .Blood }, Dep { name: "lua", source: .Blood }]
+    ffi: Ffi {
+        symbols: [
+            "memcpy",
+            "free",
+            "xcb_connect",
+            "xcb_disconnect",
+            "xcb_connection_has_error",
+            "xcb_get_file_descriptor",
+            "xcb_get_setup",
+            "xcb_setup_roots_iterator",
+            "xcb_grab_key_checked",
+            "xcb_ungrab_key",
+            "xcb_request_check",
+            "xcb_flush",
+            "xcb_poll_for_event",
+            "xcb_get_keyboard_mapping",
+            "xcb_get_keyboard_mapping_reply",
+            "xcb_get_keyboard_mapping_keysyms",
+            "xcb_get_keyboard_mapping_keysyms_length",
+            "xcb_query_tree",
+            "xcb_query_tree_reply",
+            "xcb_query_tree_children",
+            "xcb_query_tree_children_length",
+            "xcb_get_property",
+            "xcb_get_property_reply",
+            "xcb_get_property_value",
+            "xcb_get_property_value_length",
+            "xcb_change_property",
+            "xcb_intern_atom",
+            "xcb_intern_atom_reply",
+            "xcb_xfixes_query_version",
+            "xcb_xfixes_query_version_reply",
+            "xcb_xfixes_select_selection_input",
+        ]
+        linux: Link { libs: ["xcb", "xcb-xfixes"] }
+    }
+}
