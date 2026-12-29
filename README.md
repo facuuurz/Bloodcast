@@ -70,4 +70,8 @@ Search takes about 0.01 ms on the home list and 7 to 8 ms per keystroke over 99,
 * [Building and testing](docs/BUILDING.md)
 * [Recording the demo](docs/DEMO.md)
 
+## License
+
+Bloodcast is open source under the [MIT License](LICENSE). The software it is built on keeps its own licenses, listed in [THIRD-PARTY.md](THIRD-PARTY.md).
+
 Bloodcast is an independent project. It is not affiliated with Raycast or with Anomaly, the authors of Blood. Blood is pre-alpha and its TLS and cryptography are unaudited, so treat this as a demonstration and not as a security product.

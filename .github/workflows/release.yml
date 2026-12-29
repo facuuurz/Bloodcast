@@ -22,7 +22,7 @@ jobs:
           $name = "bloodcast-$("${{ github.ref_name }}".TrimStart('v'))-windows-x86_64"
           New-Item -ItemType Directory -Force "dist\$name" | Out-Null
           blood build bloodcast.main -o "dist\$name\bloodcast.exe"
-          Copy-Item -Recurse extensions, README.md, THIRD-PARTY.md "dist\$name"
+          Copy-Item -Recurse extensions, licenses, LICENSE, README.md, THIRD-PARTY.md "dist\$name"
           pwsh -File scripts/windows-smoke.ps1 -Exe "dist\$name\bloodcast.exe"
           if ($LASTEXITCODE) { exit 1 }
           Compress-Archive "dist\$name" "$name.zip"
