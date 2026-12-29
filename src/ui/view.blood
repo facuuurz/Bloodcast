@@ -254,7 +254,29 @@ priv fn text_pane(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, heig
     v.col("text", ui.Box { h: .Fixed(height), style: st }) { mut v =>
         let lines = s.detail.lines()
         let n = (height / LINE).to_u64() + 1
-        for i in s.top..std.num.min(s.top + n, lines.len()) { code_line(mut v, i, lines[i], t) }
+        let markdown = s.page == "ai" && s.query.is_empty()
+        let fenced = false
+        if markdown {
+            for i in 0..std.num.min(s.top, lines.len()) {
+                if lines[i].starts_with("```") { fenced = !fenced }
+            }
+        }
+        for i in s.top..std.num.min(s.top + n, lines.len()) {
+            let line = lines[i]
+            if markdown && line.starts_with("```") {
+                fenced = !fenced
+                let label = if fenced { "Code   ${line[3..line.len()]}" } else { "End of code" }
+                v.row_ix(i, ui.Box { h: .Fixed(LINE), align: .Center }) { mut v =>
+                    v.text("fence", label, v.style(type_of(12.0, ui.FACE_MEDIUM, t.accent)))
+                }
+            } else if markdown && !fenced {
+                let heading = line.starts_with("# ") || line.starts_with("## ") || line.starts_with("### ")
+                let start = if heading { (line.find(" ") ?? 0) + 1 } else { 0 }
+                let shown = if line.starts_with("- ") { "• ${line[2..line.len()]}" } else { line[start..line.len()].clone() }
+                let style = v.style(type_of(13.0, if heading { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if heading { t.accent } else { t.text }))
+                v.row_ix(i, ui.Box { h: .Fixed(LINE), align: .Center }) { mut v => v.text("prose", shown, style) }
+            } else { code_line(mut v, i, line, t) }
+        }
     }
 }
 

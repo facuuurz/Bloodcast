@@ -8,18 +8,18 @@ priv fn sample(mode: str, token: u64) -> bloodcast.ai.Request {
         previous_input: "Example", previous_answer: "Example answer"
     }
     if mode == "invalid" { r.model = "qwen3:1.7b-cloud" }
-    if mode != "real" { return r }
+    if mode != "real" && mode != "real17" { return r }
     let question = match token {
         1 => "Translate to English. Buenos días."
         2 => "Translate to Spanish. Good morning."
         3 => "Summarize in one English sentence. Alice likes apples. Alice eats apples every day."
         4 => "Correct this sentence. She are happy."
-        5 => "Explain this Python code and include its exact numeric output. print(2+3)"
+        5 => "Explain why this Python statement prints a number. print(len('hello'))"
         6 => "Write a long story about a dragon."
         _ => "Which color did I mention?"
     }
     bloodcast.ai.Request {
-        token, model: "qwen3:0.6b", system: "Give a direct answer.", input: question,
+        token, model: if mode == "real17" { "qwen3:1.7b" } else { "qwen3:0.6b" }, context: if mode == "real17" { 1024 } else { 4096 }, system: "Give a direct answer.", input: question,
         previous_input: if token == 7 { "My favorite color is orange." } else { "" },
         previous_answer: if token == 7 { "Understood." } else { "" },
         temp: 0, predict: 128, keep: true
@@ -33,17 +33,18 @@ priv fn relevant(token: u64, answer: str) -> bool {
         2 => a.contains("buen") && (a.contains("día") || a.contains("dia"))
         3 => a.contains("apple") && (a.contains("alice") || a.contains("daily"))
         4 => a.contains("is happy") || a.contains("’s happy") || a.contains("'s happy")
-        5 => a.contains("5") || a.contains("five")
+        5 => (a.contains("5") || a.contains("five")) && (a.contains("length") || a.contains("characters"))
         7 => a.contains("orange")
         _ => false
     }
 }
 
 priv fn run(mode: str, jobs: std.sync.Channel<bloodcast.ai.Request>, done: std.sync.Channel<bloodcast.ai.Event>, cancel: std.sync.Channel<u64>) -> u8 needs { std.sys.Clock, std.sys.Stdio } {
-    let n: u64 = match mode { "stress" => 100, "cancel" => 50, "real" => 7, _ => 1 }
+    let real = mode == "real" || mode == "real17"
+    let n: u64 = match mode { "stress" => 100, "cancel" => 50, "real" | "real17" => 7, _ => 1 }
     for i in 0..n {
         let token = i + 1
-        let stop = mode == "cancel" || (mode == "real" && token == 6)
+        let stop = mode == "cancel" || (real && token == 6)
         let started = std.sys.Clock.now()
         let _ = jobs.send(sample(mode, token))
         let answer = ""
@@ -66,7 +67,7 @@ priv fn run(mode: str, jobs: std.sync.Channel<bloodcast.ai.Request>, done: std.s
                 return 10
             } else if mode == "probe" {
                 if e.models.len() != 1 || e.models[0] != "qwen3:1.7b" { return 5 }
-            } else if mode == "real" {
+            } else if real {
                 let elapsed = (std.sys.Clock.now() - started) / 1000000
                 let ok = relevant(token, answer)
                 let _ = try std.sys.Stdio.write_out("Fixture $token first_ms=$first total_ms=$elapsed relevant=$ok\n")

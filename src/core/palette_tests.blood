@@ -353,3 +353,46 @@ test "AI action picker, settings and chat render in each theme" {
         }
     }
 }
+
+test "templates use separate user messages and clipboard review can be disabled" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        s.settings.ai.enabled = true
+        s.settings.ai.templates = [bloodcast.store.Template { name: "Email", prompt: "Rewrite {{input}}. Leave {{HOME}} alone." }]
+        s.go("ai-settings", "", 1)
+        s.perform(.AI("privacy"), 1)
+        assert !fresh().settings.ai.allow_clipboard
+        s.go("ai", "", 1)
+        s.perform(.AI("clipboard"), 1)
+        assert !s.read_for_ai
+        s.perform(.AI("custom:Email"), 1)
+        typed(mut s, "Unique data")
+        enter(mut s)
+        assert s.chat.queue[0].input == "Unique data"
+        assert !s.chat.queue[0].system.contains("Unique data")
+        assert s.chat.queue[0].system.contains("{{HOME}}")
+        s.hide()
+        assert s.detail.is_empty() && s.query.is_empty() && s.rows.is_empty() && s.chat.queue.is_empty()
+    }
+}
+
+test "AI ignores stale generations across rapid page changes" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        s.settings.ai.enabled = true
+        for i in 0..50u64 {
+            s.go("ai", "first", 1)
+            enter(mut s)
+            assert s.chat.busy
+            let id = s.chat.serial
+            s.go("settings", "", 2)
+            s.go("ai", "second", 3)
+            enter(mut s)
+            assert !s.ai_receive(bloodcast.ai.Event { token: id, text: "old" })
+            assert s.ai_receive(bloodcast.ai.Event { token: id + 1, text: "fresh" })
+            assert s.chat.answer == "fresh"
+            s.hide()
+            s.show(i + 4)
+        }
+    }
+}

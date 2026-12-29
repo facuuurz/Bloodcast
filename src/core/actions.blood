@@ -117,7 +117,17 @@ pub fn State.back(mut s: State, now_ns: u64) needs { std.sys.Clock, std.sys.Rand
     s.hide()
 }
 
-pub fn State.hide(mut s: State) { s.visible = false; s.stop_ai(); s.chat.reset() }
+pub fn State.hide(mut s: State) {
+    s.visible = false
+    s.stop_ai()
+    s.chat.reset()
+    s.read_for_ai = false
+    if s.page == "ai" || (s.page.is_empty() && quick_ai(s.query.trim()) is .Some(_)) {
+        s.query = ""
+        s.detail = ""
+        s.rows = []
+    }
+}
 
 /// Shows the window on a clean home list.
 pub fn State.show(mut s: State, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
@@ -136,7 +146,7 @@ priv fn copy(mut s: State, text: str, what: str, now_ns: u64) {
 /// Does what `act` says. `now_ns` is the UI clock.
 pub fn State.perform(mut s: State, act: Action, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
     let now_s = std.sys.Clock.wall().ns / 1_000_000_000
-    if !(act is .AI(_)) && !(act is .None) && !s.query.trim().is_empty() && !(act is .HistoryClear) && s.page.is_empty() { s.history.asked(s.query); save_history(mut s) }
+    if s.page.is_empty() && !(act is .AI(_)) && !(act is .None) && !s.query.trim().is_empty() && !(act is .HistoryClear) && quick_ai(s.query.trim()) is .None { s.history.asked(s.query); save_history(mut s) }
     match act {
         .AI(op) => s.ai_action(op, now_ns)
         .None => {}

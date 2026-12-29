@@ -21,6 +21,7 @@ pub struct LocalAI {
     pub temp: u64 = 3
     pub context: u64 = 4096
     pub keep: bool = false
+    pub allow_clipboard: bool = true
     pub timeout_s: u64 = 90
     pub templates: Vec<Template> = []
 }

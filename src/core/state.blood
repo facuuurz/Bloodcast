@@ -215,7 +215,7 @@ priv fn home(mut s: State, now: std.time.Timestamp) -> Output {
     let now_s = now.ns / 1_000_000_000
     let q = s.query.trim()
     let out = Output {}
-    if quick_ai(q) is .Some(mode) {
+    if !s.settings.disabled.contains("ai") && quick_ai(q) is .Some(mode) {
         out.rows.push(Row { id: "ai", icon: .Star, tint: .Purple, title: mode.clone(), sub: "Bloodcast AI", tag: if s.settings.ai.enabled { "Local" } else { "Off" }, verb: "Review", act: .AI("quick") })
         return out
     }
