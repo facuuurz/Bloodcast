@@ -15,7 +15,9 @@ priv fn shell(s: State, now_ns: u64, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     // The window is created hidden and only shown once its hints are set.
     let kind = ui.app.WindowKind.FloatingPanel { size, origin: .Some(ui.app.Point.new(s.x, s.y)), focus: .Activating, close: .Ask, visible: s.visible && s.desk.dressed }
     sh.window_with(ui.app.MAIN, "Bloodcast", ui.app.WindowSpec { kind, theme: if s.settings.theme == "light" { .Light } else { .Dark } })
-    sh.on_close(.Back)
+    // `pkg/ui` on X11 reports Ctrl+Q as a close request, so it never arrives as a key there.
+    sh.on_close(if std.os.target() is .Linux { .Quit } else { .Back })
+    sh.on_quit(.Quit)
     sh.on_change { info => .Focus(info.focused) }
     if s.desk.link.fd >= 0 { sh.fd(s.desk.link.fd, .X11) }
     if s.desk.door >= 0 { sh.fd(s.desk.door, .Knock) }
@@ -235,7 +237,8 @@ pub fn main() -> u8 {
                     let _ = if j is .Extension { .. } { guest.send(move j) } else { jobs.send(move j) }
                 }
                 let more = r.next(mut s, { s, mut sh => shell(s, ui.WindowHost.now_ns(), mut sh) }, { _, s, mut v => draw(s, ui.WindowHost.now_ns(), mut v) }, { mut s, move m, mut cmds => if m is .Knock { answer_door(door) }; step(mut s, move m, mut cmds, ui.WindowHost.now_ns()) })
-                if !more { break }
+                // `Cmds.quit` alone would only take effect at the next wake, up to a minute away.
+                if !more || s.quit { break }
                 while (done.try_recv()).ok() is .Some(x) {
                     s.desk.waiting -= 1
                     s.receive(move x, ui.WindowHost.now_ns())

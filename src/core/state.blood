@@ -624,11 +624,14 @@ pub fn State.compute(mut s: State, now_ns: u64) -> Output needs { std.sys.Clock,
 /// Recomputes the rows, keeping the selection where it was when `keep` is set.
 pub fn State.refresh(mut s: State, keep: bool, now_ns: u64) needs { std.sys.Clock, std.sys.Random } {
     let from = std.sys.Clock.now()
+    let held = if keep && s.sel < s.rows.len() { s.rows[s.sel].id.clone() } else { "" }
     let out = s.compute(now_ns)
     s.search_ns = std.sys.Clock.now() - from
     s.rows = move out.rows
     s.detail = move out.detail
     s.hint = move out.hint
     if !keep { s.sel = 0; s.top = 0 }
+    // The selection follows its row when pinning or a live update reorders the list.
+    if !held.is_empty() { for i in 0..s.rows.len() { if s.rows[i].id == held { s.sel = i; break } } }
     if s.sel >= s.rows.len() { s.sel = if s.rows.is_empty() { 0 } else { s.rows.len() - 1 } }
 }

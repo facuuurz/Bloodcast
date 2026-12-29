@@ -156,11 +156,12 @@ priv fn row(mut v: ui.View<Msg>, r: Row, i: u64, t: bloodcast.look.Palette) {
         tile(mut v, r, t)
         let right: f32 = if r.meter >= 0.0 { METER_TAG + 11.0 } else if r.tag.is_empty() { 0.0 } else { v.measure_text(r.tag, small) + 11.0 }
         let bar: f32 = if r.meter >= 0.0 { 121.0 } else { 0.0 }
-        let room = WIDTH - PAD * 2.0 - 20.0 - 37.0 - right - bar
+        // Leaves the gap before the subtitle, and a little slack for rounding at fractional scales.
+        let room = WIDTH - PAD * 2.0 - 20.0 - 37.0 - 17.0 - right - bar
         let name = fit(mut v, r.title, title, room)
         let used = v.measure_text(name, title)
         v.row("name", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v => marked(mut v, name, r.hits, t, title) }
-        let sub = fit(mut v, r.sub, small, room - used - 14.0)
+        let sub = fit(mut v, r.sub, small, room - used)
         let ink = v.style(ui.Style { font: small, color: .Some(t.muted) })
         v.text_box("sub", sub, .Fill, .Hug, ink)
         if r.meter >= 0.0 { meter(mut v, i, r.meter, t, r.tint) }

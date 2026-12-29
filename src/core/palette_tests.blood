@@ -124,9 +124,10 @@ test "clipboard page: copy, pin, delete" {
         for t in ["one", "/home/u/x.txt", "three"] { s.clipped(t, 1) }
         s.go("clipboard", "", 1)
         assert s.rows.len() == 3 && s.rows[1].alt == .OpenPath("/home/u/x.txt")
+        s.sel = 2
         let pin = s.rows[2].pin.clone()
         s.perform(pin, 1)
-        assert s.rows[0].title == "one" && s.rows[0].section == "Pinned"
+        assert s.sel == 0 && s.rows[0].title == "one" && s.rows[0].section == "Pinned"
         let drop = s.rows[1].drop.clone()
         s.perform(drop, 1)
         assert s.rows.len() == 2
