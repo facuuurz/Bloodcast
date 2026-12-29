@@ -17,3 +17,11 @@ Before you start: copy a short piece of JSON, enable **Text Tools** in Manage Ex
 | Clipboard | `clip`, Enter, Down, Ctrl+P to pin |
 | Extension | `change case`, Enter, any text, Enter |
 | Themes | `settings`, Enter, then Enter twice more |
+
+## Local AI demo
+
+Recorded on Linux X11 using the 41cfbd3 launcher, a warm Qwen3 0.6B, temperature zero, 2048 context and 128 output tokens, 27.15 seconds at original speed. Alt+Space → chat → translate → summarize → explain Python → calculator search. Synthetic text only.
+
+Draft for X (unpublished)
+
+> Alt+Space. Ask a question, translate a line, summarize a note and explain Python, then jump back to search. Bloodcast AI runs locally through Ollama. This Linux demo uses a warmed-up Qwen3 0.6B model. Built in Blood, optional and off by default.

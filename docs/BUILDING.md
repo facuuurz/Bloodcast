@@ -28,8 +28,12 @@ blood build bloodcast.main -o bloodcast
 
 | Command | Checks |
 |---|---|
-| `blood test` | 61 tests: every tool, the ranking, the keyboard rules, storage, the extension sandbox, and one frame of every page in every theme |
+| `blood test` | Tests cover every tool, the ranking, the keyboard rules, storage, the extension sandbox, and one frame of every page in every theme |
 | `scripts/linux-smoke.sh ./bloodcast` | The real program on a virtual X11 desktop, driven by the keyboard |
 | `pwsh -File scripts/windows-smoke.ps1` | The same on a Windows desktop |
 
 All three run on every push.
+
+## Local AI
+
+No extra dependencies are needed to build the launcher. See [AI testing](AI-TESTING.md) for the separate test executable, Python fixtures and optional real inference. Production archives contain neither the test server nor model files.

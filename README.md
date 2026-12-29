@@ -6,6 +6,10 @@ No Electron, no browser engine, no bundled runtime: one 5.3 MB program that uses
 
 ![Bloodcast](docs/images/home.jpg)
 
+## Optional local AI
+
+[Bloodcast AI](docs/AI.md) uses a separately installed Ollama and Qwen3. It starts off. Enable it in Settings → AI, test the connection and select an installed model. Try `ai What is Docker?`. Press Enter to review, then Enter again to send. See [privacy](docs/AI-SECURITY.md) before pasting private data.
+
 ## What it does
 
 | Area | Commands |
