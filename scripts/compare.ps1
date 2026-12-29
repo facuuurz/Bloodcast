@@ -95,11 +95,4 @@ if (-not $ray) { $pkg = Get-AppxPackage *raycast* | Select-Object -First 1; if (
 $app = (Get-StartApps | Where-Object { $_.Name -match "raycast" } | Select-Object -First 1).AppID
 Write-Host "Raycast: $($ray.FullName) $app"
 $rows += Measure-Launcher "Raycast" $ray.FullName "^Raycast" $alt $ray.DirectoryName $app
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-& { Start-Process "explorer.exe" "shell:AppsFolder\$app"; Start-Sleep -Seconds 15
-  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-  [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-  $m = New-Object IO.MemoryStream; $bmp.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-  "PIC-BEGIN raycast"; [Convert]::ToBase64String($m.ToArray(), 'InsertLineBreaks'); "PIC-END" }
-
 $rows | ConvertTo-Json -Depth 4 | Tee-Object (Join-Path $Out "compare.json")

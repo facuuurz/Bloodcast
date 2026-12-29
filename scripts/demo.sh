@@ -23,7 +23,7 @@ scene "units";      type_ "42 km to mi"; sleep 1.5; clear_
 scene "system";     type_ "cpu"; sleep .5; key Return; sleep 4.6; key Escape; sleep .4; clear_
 scene "json";       type_ "json"; sleep .5; key Return; sleep 2.4; key Escape; sleep .4; clear_
 scene "uuid";       type_ "uuid"; sleep .5; key Return; sleep .9; key Down; sleep .25; key Down; sleep .8; key Return; sleep .9
-scene "files";      key alt+space; sleep .7; type_ "files"; sleep .4; key Return; sleep .8; type_ "apunte"; sleep 1.7; key Escape; sleep .4; clear_
+scene "files";      key alt+space; sleep .7; type_ "files"; sleep .4; key Return; sleep 1.3; type_ "report draft"; sleep .9; key Down; sleep .2; key Down; sleep 1; key Escape; sleep .4; clear_
 scene "clipboard";  type_ "clip"; sleep .5; key Return; sleep 1.1; key Down; sleep .5; key ctrl+p; sleep 1.7; key Escape; sleep .4; clear_
 scene "extension";  type_ "change"; sleep .6; key Return; sleep .5; type_ "built with blood"; sleep .3; key Return; sleep 2.1; key Escape; sleep .4; clear_
 scene "themes";     type_ "settings"; sleep .5; key Return; sleep .7; key Return; sleep 1.2; key Return; sleep 1.4; key Return; sleep .7

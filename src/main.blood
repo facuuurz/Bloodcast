@@ -6,6 +6,7 @@ priv const USAGE: str = "Bloodcast, a native command launcher written in Blood
   bloodcast            start in the background; the shortcut opens the window
   bloodcast --show     start with the window open
   bloodcast toggle     show or hide the running launcher (bind this on Wayland)
+  bloodcast check DIR  check an extension folder
   bloodcast bench      measure indexing and search on this machine
   bloodcast --version
 "
@@ -202,6 +203,11 @@ pub fn main() -> u8 {
             "--show" => show = true
             "--version" => { let _ = try std.sys.Stdio.write_out("bloodcast 0.1.0\n"); return 0 }
             "bench" => { bench() catch { _ => return 1 }; return 0 }
+            "check" => {
+                let problem = provide { http.ClientFetch(http.ClientFetchConfig.default()) } { bloodcast.ext.lint(if args.len() > 1 { args[1].clone() } else { "." }) }
+                let _ = try std.sys.Stdio.write_out(if problem.is_empty() { "ok\n" } else { "${problem.trim()}\n" })
+                return if problem.is_empty() { 0 } else { 1 }
+            }
             "toggle" => return if knock(socket_path()) { 0 } else { 1 }
             _ => { let _ = try std.sys.Stdio.write_out(USAGE); return if first == "--help" { 0 } else { 2 } }
         }

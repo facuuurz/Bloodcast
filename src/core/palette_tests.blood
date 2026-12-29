@@ -154,6 +154,15 @@ test "notes are saved and deleted" {
     }
 }
 
+test "a failed save is said out loud" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        s.places.data = "/no/such/folder"
+        s.perform(.NoteAdd("x"), 1)
+        assert s.toast_bad && s.toast.contains("Could not save notes")
+    }
+}
+
 test "timers count down and bring the window back" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
         assert parse_timer("10m tea") == .Some((600, "tea")) && parse_timer("1h 30m deep work") == .Some((5400, "deep work")) && parse_timer("tea") is .None

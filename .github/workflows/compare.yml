@@ -1,8 +1,6 @@
 name: compare
 on:
   workflow_dispatch:
-  push:
-    paths: [scripts/compare.ps1, .github/workflows/compare.yml]
 jobs:
   compare:
     runs-on: windows-latest

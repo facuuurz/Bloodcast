@@ -188,6 +188,25 @@ priv fn execute(c: Call) -> lua.Value needs { lua.Host } fails { lua.Error } {
     vm.call_with_host(c.function, args)?
 }
 
+/// Checks an extension folder the way its author wants: the manifest, that the script loads, and
+/// that every command has its function. Returns the problems, one per line.
+pub fn lint(dir: str) -> str needs { std.sys.Fs, http.Client } {
+    let text = std.sys.Fs.read_text("$dir/manifest.json") catch { _ => return "manifest.json is missing" }
+    let m = std.json.decode<Manifest>(text) catch { e => return "manifest.json: ${e.format()}" }
+    let problem = m.check()
+    if !problem.is_empty() { return problem }
+    let source = std.sys.Fs.read_text("$dir/main.lua") catch { _ => return "main.lua is missing" }
+    let vm = lua.Vm.with_limits(LIMITS) catch { _ => return "the interpreter did not start" }
+    for f in API { vm.register_fn(f) catch { _ => return "the interpreter did not start" } }
+    let _ = provide { Gate([], "/", "", 0) } { vm.eval_with_host(source) catch { e => return "main.lua: ${e.message}" } }
+    let out = ""
+    for c in m.commands {
+        let f = vm.get_global(c.function_name()) catch { _ => lua.Value.Nil }
+        if !(f is .Function) { out.push("command ${c.id} needs a function called ${c.function_name()}\n") }
+    }
+    out
+}
+
 /// Runs one command to completion. Errors come back as text, never as a crash.
 pub fn run(c: Call) -> bloodcast.Output needs { std.sys.Fs, http.Client } {
     let v = provide { Gate(c.granted, c.home, c.clipboard, c.now_s) } {
@@ -271,5 +290,20 @@ test "the bundled extensions run" {
         g.function = "search_repos"
         let r = run(g)
         assert r.rows.len() == 1 && r.rows[0].title == "anomalyco/blood" && r.rows[0].tag == "★ 7"
+    }
+}
+
+test "lint finds what an author forgot" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("/x")?
+        assert lint("/x") == "manifest.json is missing"
+        std.sys.write_text("/x/manifest.json", "{\"id\":\"x\",\"title\":\"X\",\"commands\":[{\"id\":\"do-it\",\"title\":\"Do\"}]}")?
+        assert lint("/x") == "main.lua is missing"
+        std.sys.write_text("/x/main.lua", "function other() end")?
+        assert lint("/x") == "command do-it needs a function called do_it\n"
+        std.sys.write_text("/x/main.lua", "function do_it() end")?
+        assert lint("/x") == ""
+        std.sys.write_text("/x/main.lua", "function do_it(")?
+        assert lint("/x").starts_with("main.lua: ")
     }
 }

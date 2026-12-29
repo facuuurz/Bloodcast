@@ -1,0 +1,63 @@
+# Architecture
+
+About 5,500 lines of Blood, tests included, and no C. Everything outside the program (files, clock, network, processes, the window) is a Blood *service*, so the tests swap each one for a stand-in held in memory.
+
+```
+main.blood            the window, the shortcut, the loop, the command line
+ui/      view         draws the state. Never changes it: every interaction becomes a Msg
+         icons        33 vector icons, drawn as strokes
+         theme        Dark, Light and Blood
+core/    item         Row, Action and Output: what a command can say
+         registry     the command table, and what extensions add to it
+         state        turns the open page and the query into rows
+         actions      the one place where choosing a row has an effect
+         worker       jobs that would stall a frame
+         shortcut     parses shortcuts such as ctrl+shift+space
+tools/   calc, units, dates, color, codec, pattern        pure functions with tests
+files/   index, apps                                      file index and application list
+store/   settings                                         JSON files, history, clipboard
+ext/     manifest, run                                    extensions
+platform/ x11, linux, windows, sysinfo, open, paths       the operating system
+```
+
+## One turn of the loop
+
+1. A key, a click or a finished job becomes a `Msg`.
+2. `step` changes `State`. A command answers with an `Output`: rows, text, or a hint.
+3. `draw` describes the window from `State`. `pkg/ui` lays it out and paints it on the GPU.
+
+A command never draws and never acts. It returns rows whose `Action` is plain data, such as `Copy { text }`. That is why tests can press Enter without a window, and why an extension cannot do anything a row cannot say.
+
+## Threads
+
+The UI thread owns the state and the window. Three workers take jobs from two queues. Two workers serve your own requests: walking the home folder, listing applications, HTTP, starting programs. The third runs extensions only, with an HTTP client that refuses plain HTTP and private addresses. A slow extension cannot hold up a file search.
+
+Every slow request carries a number. When its answer arrives and you have already moved on, it is dropped.
+
+## Staying asleep
+
+* On X11 the window system reports the shortcut and every copy, so nothing polls.
+* On Windows the shortcut is a message. The clipboard has a counter that is compared 2.5 times a second without touching the window.
+* A hidden window draws nothing. An animation left running in a hidden window never settles, which cost 772 wakes per second before it was found. Now it is 5 or 6, all from `pkg/ui`.
+* The file index is built the first time you open a file command, and again when it is over five minutes old.
+
+## The file index
+
+All paths live in one text buffer with a table of offsets, relative to the home folder. A search scores each path without allocating. A match in the file name counts more than one in its folders. The walk is breadth first, skips hidden and generated folders, and stops at 300,000 entries.
+
+## Ranking
+
+Each typed word must match. A word that starts a word of the title counts most, then one that starts a keyword (`ram` finds Memory Usage), then letters scattered through the title. Commands you use often and lately get up to 60 extra points, which halve every three days. Results far below the best one are hidden.
+
+## Files on disk
+
+| System | Settings | Data |
+|---|---|---|
+| Windows | `%APPDATA%\Bloodcast` | the same folder |
+| Linux | `~/.config/bloodcast` | `~/.local/share/bloodcast` |
+
+`settings.json`, `history.json`, `clipboard.json` and `notes.json` are formatted JSON. They are written through a temporary file, so a crash never leaves half of one. A file that does not parse is renamed to `.bad` and never overwritten. On Linux the folders are created for their owner only. Set `BLOODCAST_HOME` to keep everything in one folder.
+
+## Starting other programs
+
+Programs start from an argument list, never through a shell. `Exec=` lines of desktop entries are split by the rules of their specification. Paths that begin with a dash are refused, so a file name cannot become an option.

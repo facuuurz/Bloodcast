@@ -1,0 +1,63 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/v0.0.26/tools/install/install.ps1 -OutFile install.ps1
+          pwsh -File install.ps1 -Version 0.0.26
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -Append $env:GITHUB_PATH
+      - name: Build and check
+        shell: pwsh
+        run: |
+          $name = "bloodcast-$("${{ github.ref_name }}".TrimStart('v'))-windows-x86_64"
+          New-Item -ItemType Directory -Force "dist\$name" | Out-Null
+          blood build bloodcast.main -o "dist\$name\bloodcast.exe"
+          Copy-Item -Recurse extensions, README.md, THIRD-PARTY.md "dist\$name"
+          pwsh -File scripts/windows-smoke.ps1 -Exe "dist\$name\bloodcast.exe"
+          if ($LASTEXITCODE) { exit 1 }
+          Compress-Archive "dist\$name" "$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: "*.zip"
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      BLOOD_CC: clang-19
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/ci-linux-setup.sh
+      - run: bash scripts/package-linux.sh
+      - run: |
+          mkdir -p /tmp/unpacked && tar -xzf dist/*.tar.gz -C /tmp/unpacked --strip-components 1
+          bash scripts/linux-smoke.sh /tmp/unpacked/bloodcast
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*.tar.gz
+  publish:
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+          gh release create "${{ github.ref_name }}" * --title "Bloodcast ${{ github.ref_name }}" --notes-file ../docs/RELEASE_NOTES.md
