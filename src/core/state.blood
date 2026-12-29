@@ -485,10 +485,11 @@ priv fn manage(mut s: State) -> Output {
 priv fn consent(s: State, id: str) -> Output {
     for e in s.extensions {
         if e.manifest.id != id { continue }
+        // What it asks for comes first and holds the selection, so a hurried Enter approves nothing.
         let out = Output {}
+        for p in e.manifest.permissions { out.rows.push(Row { icon: .Shield, tint: .Orange, title: bloodcast.ext.explain(p), sub: p.clone(), section: "${e.manifest.title} asks to", verb: "" }) }
         out.rows.push(Row { icon: .Check, tint: .Green, title: "Allow and Enable ${e.manifest.title}", sub: "By ${if e.manifest.author.is_empty() { "an unknown author" } else { e.manifest.author.clone() }}, version ${e.manifest.version}", section: "Your decision", verb: "Allow", act: .ExtGrant(id.clone()) })
-        out.rows.push(Row { icon: .Shield, tint: .Red, title: "Do Not Allow", sub: "Go back without changing anything", section: "Your decision", verb: "Go Back", act: .Open { id: "extensions", query: "" } })
-        for p in e.manifest.permissions { out.rows.push(Row { icon: .Shield, tint: .Orange, title: bloodcast.ext.explain(p), sub: p.clone(), section: "It asks to" , verb: "Copy", act: .Copy(p.clone()) }) }
+        out.rows.push(Row { icon: .Warn, tint: .Red, title: "Do Not Allow", sub: "Go back without changing anything", section: "Your decision", verb: "Go Back", act: .Open { id: "extensions", query: "" } })
         return out
     }
     Output.hint_only("That extension is not installed")

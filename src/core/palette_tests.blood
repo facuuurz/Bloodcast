@@ -205,8 +205,10 @@ test "an extension needs consent, then runs, and only sees granted data" {
         for r in s.rows { assert r.title != "Say Hi" }
         s.go("extensions", "", 1)
         enter(mut s)
-        assert s.page == "consent:demo" && s.rows[2].title.contains("clipboard")
-        s.rows[1].act.clone()
+        assert s.page == "consent:demo" && s.rows[0].title.contains("clipboard")
+        enter(mut s)
+        assert s.page == "consent:demo"
+        s.move_by(1, 1)
         enter(mut s)
         assert s.page == "extensions" && s.rows[0].tag == "Enabled"
         s.go("", "say hi", 1)

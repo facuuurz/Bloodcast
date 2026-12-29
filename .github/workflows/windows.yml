@@ -27,7 +27,19 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           blood build bloodcast.main -o dist\bloodcast.exe
           Get-Item dist\bloodcast.exe | Format-List Length
+          Copy-Item -Recurse extensions dist
       - uses: actions/upload-artifact@v4
         with:
           name: bloodcast-windows-x86_64
           path: dist
+      - name: Unit tests
+        shell: pwsh
+        run: blood test
+      - name: Run it on the desktop
+        shell: pwsh
+        run: pwsh -File scripts/windows-smoke.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-smoke
+          path: smoke
