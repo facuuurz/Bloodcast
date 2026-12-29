@@ -1,0 +1,340 @@
+/// Draws the palette. Nothing here changes state: every interaction becomes a `Msg`.
+namespace bloodcast
+
+pub enum Msg {
+    Typed { text: str }
+    Move { by: i64 }
+    Run
+    Alt
+    Pin
+    Drop
+    Back
+    Erase
+    Click { row: u64 }
+    Scroll { by: i64 }
+    Focus { on: bool }
+    Toggle
+    /// The X11 connection has events.
+    X11
+    Second
+    ClipPoll
+    JobPoll
+    Wake
+    Quit
+}
+
+pub const WIDTH: f32 = 760.0
+pub const HEIGHT: f32 = 484.0
+/// Transparent space around the panel for its shadow.
+pub const MARGIN: f32 = 30.0
+
+priv const HEAD: f32 = 58.0
+priv const FOOT: f32 = 40.0
+priv const ROW: f32 = 42.0
+priv const SECTION: f32 = 28.0
+priv const LINE: f32 = 19.0
+priv const PAD: f32 = 8.0
+priv const METER_TAG: f32 = 62.0
+/// Space for rows or text between the search field and the footer.
+priv const BODY: f32 = 484.0 - 58.0 - 40.0 - 2.0 - 16.0
+
+priv fn heads(s: State, first: u64, i: u64) -> bool {
+    !s.rows[i].section.is_empty() && (i == first || s.rows[i - 1].section != s.rows[i].section)
+}
+
+/// Height of rows `first..=last`, with the section titles between them.
+priv fn span(s: State, first: u64, last: u64) -> f32 {
+    let h: f32 = 0.0
+    for i in first..last + 1 { h += ROW + if heads(s, first, i) { SECTION } else { 0.0 } }
+    h
+}
+
+/// Scrolls just enough to keep the selected row on screen.
+pub fn State.settle(mut s: State) {
+    if s.rows.is_empty() || !s.detail.is_empty() { return }
+    if s.sel < s.top { s.top = s.sel }
+    if s.top >= s.rows.len() { s.top = 0 }
+    while s.top < s.sel && span(s, s.top, s.sel) > BODY { s.top += 1 }
+}
+
+priv fn type_of(pt: f32, face: u8, ink: ui.Color) -> ui.Style { ui.Style { font: ui.Font.sized(pt, face), color: .Some(ink) } }
+
+/// Cuts `text` with an ellipsis so it fits in `room` points.
+priv fn fit(mut v: ui.View<Msg>, text: str, font: ui.Font, room: f32) -> str {
+    if room <= 8.0 { return "" }
+    let w = v.measure_text(text, font)
+    if w <= room { return text.clone() }
+    let guess = (text.len().to_f32() * room / w).to_u64()
+    let n = text.floor_char_boundary(std.num.min(guess + 2, text.len()))
+    while n > 0 {
+        let cut = "${text[0..n]}…"
+        if v.measure_text(cut, font) <= room { return cut }
+        n = text.floor_char_boundary(n - 1)
+    }
+    ""
+}
+
+/// A key cap such as `↵` or `Ctrl`.
+priv fn cap(mut v: ui.View<Msg>, key: str, label: str, t: bloodcast.look.Palette) {
+    let box = v.style(ui.Style { bg: .Some(t.key), radius: 5.0, pad: ui.Insets.xy(6.0, 0.0) })
+    let ink = v.style(type_of(11.0, ui.FACE_MEDIUM, t.muted))
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, justify: .Center, min_w: 22.0, style: box }) { mut v => v.text("l", label, ink) }
+}
+
+priv fn tile(mut v: ui.View<Msg>, r: Row, t: bloodcast.look.Palette) {
+    let base = if r.swatch is .Some(rgb) { rgb } else { bloodcast.look.tile(r.tint) }
+    let color = ui.Color.from_rgb(base, 1.0)
+    let st = v.style(ui.Style { bg: .Some(color), radius: 7.0, border_w: 1.0, border: .Some(ui.Color.from_rgb(if t.light { 0x000000 } else { 0xffffff }, 0.14)) })
+    v.stack("tile", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), style: st, pad: ui.Insets.all(4.0) }) { mut v =>
+        if r.swatch is .None {
+            v.canvas_static("i", ui.Size { w: 18.0, h: 18.0 }) { mut c => bloodcast.look.icon(mut c, r.icon, ui.Color.from_rgb(0xffffff, 0.96)) }
+        }
+    }
+}
+
+/// `text` with the matched characters in the accent color.
+priv fn marked(mut v: ui.View<Msg>, text: str, hits: [u64], t: bloodcast.look.Palette, font: ui.Font) {
+    let plain = v.style(ui.Style { font, color: .Some(t.text) })
+    if hits.len() == 0 { v.text("t", text, plain); return }
+    let lit = v.style(ui.Style { font, color: .Some(t.accent) })
+    let from: u64 = 0
+    let on = false
+    let k: u64 = 0
+    let n: u64 = 0
+    let i: u64 = 0
+    while i <= text.len() {
+        while k < hits.len() && hits[k] < i { k += 1 }
+        let hit = i < text.len() && k < hits.len() && hits[k] == i
+        // Only switch at the start of a character, so a run never splits one.
+        if i == text.len() || (hit != on && text.is_char_boundary(i)) {
+            if i > from {
+                v.row_ix(n, ui.Box { w: .Hug, h: .Hug }) { mut v => v.text("r", text[from..i], if on { lit } else { plain }) }
+                n += 1
+            }
+            from = i
+            on = hit
+        }
+        i += 1
+    }
+}
+
+priv fn meter(mut v: ui.View<Msg>, i: u64, x: f32, t: bloodcast.look.Palette, tint: bloodcast.Tint) {
+    let w: f32 = 110.0
+    let share = std.num.clamp(x, 0.0f32, 1.0f32)
+    // Spring names are global to the window, so each row needs its own.
+    // Whole percents only: tiny changes should not keep the renderer awake.
+    let full = v.spring("meter$i", std.f32.round(share * 100.0) / 100.0, motion.SWIFT)
+    let color = if share > 0.9 { t.bad } else { ui.Color.from_rgb(bloodcast.look.tile(if tint is .Gray { .Blue } else { tint }), 1.0) }
+    let back = v.style(ui.Style { bg: .Some(t.edge), radius: 3.0, clip_children: true })
+    let bar = v.style(ui.Style { bg: .Some(color), radius: 3.0 })
+    v.stack("meter", ui.Box { w: .Fixed(w), h: .Fixed(6.0), style: back }) { mut v =>
+        v.rect("f", ui.Box { w: .Fixed(std.num.max(w * full, 3.0f32)), h: .Fixed(6.0), style: bar })
+    }
+}
+
+priv fn row(mut v: ui.View<Msg>, r: Row, i: u64, t: bloodcast.look.Palette) {
+    let title = ui.Font.sized(14.0, ui.FACE_MEDIUM)
+    let small = ui.Font.sized(12.5, ui.FACE_REGULAR)
+    let hover = v.style(ui.Style { hover_bg: .Some(t.hover), radius: 9.0, pad: ui.Insets.xy(10.0, 0.0) })
+    v.row_ix(i, ui.Box { h: .Fixed(ROW), align: .Center, gap: 11.0, style: hover }) { mut v =>
+        v.on_click(.Click(i))
+        tile(mut v, r, t)
+        let right: f32 = if r.meter >= 0.0 { METER_TAG + 11.0 } else if r.tag.is_empty() { 0.0 } else { v.measure_text(r.tag, small) + 11.0 }
+        let bar: f32 = if r.meter >= 0.0 { 121.0 } else { 0.0 }
+        let room = WIDTH - PAD * 2.0 - 20.0 - 37.0 - right - bar
+        let name = fit(mut v, r.title, title, room)
+        let used = v.measure_text(name, title)
+        v.row("name", ui.Box { w: .Hug, h: .Hug, align: .Center }) { mut v => marked(mut v, name, r.hits, t, title) }
+        let sub = fit(mut v, r.sub, small, room - used - 14.0)
+        let ink = v.style(ui.Style { font: small, color: .Some(t.muted) })
+        v.text_box("sub", sub, .Fill, .Hug, ink)
+        if r.meter >= 0.0 { meter(mut v, i, r.meter, t, r.tint) }
+        if !r.tag.is_empty() {
+            // Meters line up because their labels share one width.
+            let ink = v.style(ui.Style { font: small, color: .Some(if r.meter >= 0.0 { t.muted } else { t.faint }), text_align: .Some(.Right) })
+            if r.meter >= 0.0 { v.text_box("tag", r.tag, .Fixed(METER_TAG), .Hug, ink) } else { v.text("tag", r.tag, ink) }
+        }
+    }
+}
+
+/// CPU history as a line under the first row of the CPU page.
+priv fn trace(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette) {
+    let w: f32 = WIDTH - PAD * 2.0 - 20.0
+    let h: f32 = 74.0
+    let blue = ui.Color.from_rgb(bloodcast.look.tile(.Blue), 1.0)
+    v.row("trace", ui.Box { h: .Fixed(h + 16.0), pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+        v.canvas_static("c", ui.Size { w, h }) { mut c =>
+            for k in 0..5u64 {
+                let y = h * k.to_f32() / 4.0
+                c.line(ui.canvas.Pt { x: 0.0, y }, ui.canvas.Pt { x: w, y }, ui.canvas.StrokeStyle { width: 1.0, ink: t.line })
+            }
+            let n = s.cpu_trace.len()
+            for i in 1..std.num.max(n, 1) {
+                let step = w / 59.0
+                let x1 = w - (n - 1 - i).to_f32() * step
+                c.line(ui.canvas.Pt { x: x1 - step, y: h - s.cpu_trace[i - 1] * h }, ui.canvas.Pt { x: x1, y: h - s.cpu_trace[i] * h }, ui.canvas.StrokeStyle { width: 1.8, ink: blue })
+            }
+        }
+    }
+}
+
+priv fn list(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, height: f32) {
+    // The highlight glides between rows, so it lives under them at a sprung offset.
+    let y: f32 = span(s, s.top, s.sel) - ROW
+    let at = v.spring("sel", y, motion.SWIFT)
+    let pill = v.style(ui.Style { bg: .Some(t.pick), radius: 9.0 })
+    v.stack("rows", ui.Box { h: .Fixed(height), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.col("mark", ui.Box { h: .Fixed(height) }) { mut v =>
+            v.spacer("gap", .Fill, .Fixed(std.num.max(at, 0.0f32)))
+            v.rect("pill", ui.Box { h: .Fixed(ROW), style: pill })
+        }
+        v.col("items", ui.Box { h: .Fixed(height) }) { mut v =>
+            let used: f32 = 0.0
+            let title = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD), color: .Some(t.faint), pad: ui.Insets { left: 10.0, top: 9.0, right: 0.0, bottom: 0.0 } })
+            for i in s.top..s.rows.len() {
+                if used >= height { break }
+                if heads(s, s.top, i) {
+                    v.col_at("sec", i, ui.Box { h: .Fixed(SECTION) }) { mut v => v.text("s", s.rows[i].section, title) }
+                    used += SECTION
+                }
+                row(mut v, s.rows[i], i, t)
+                used += ROW
+            }
+        }
+    }
+}
+
+/// One line of formatted text. JSON keys get the accent color.
+priv fn code_line(mut v: ui.View<Msg>, i: u64, line: str, t: bloodcast.look.Palette) {
+    let font = ui.Font.sized(12.5, ui.FACE_MONO)
+    let ink = v.style(ui.Style { font, color: .Some(t.text) })
+    let key = v.style(ui.Style { font, color: .Some(t.accent) })
+    let shown = clip_text(line, 400)
+    v.row_ix(i, ui.Box { h: .Fixed(LINE), align: .Center }) { mut v =>
+        let end = shown.find("\": ") ?? 0
+        let from = shown.find("\"") ?? 0
+        if end > 0 && shown[0..from].trim().is_empty() {
+            v.text("k", shown[0..end + 1], key)
+            v.text("v", shown[end + 1..shown.len()], ink)
+        } else {
+            v.text("v", shown, ink)
+        }
+    }
+}
+
+priv fn text_pane(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, height: f32) {
+    let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0), clip_children: true })
+    v.col("text", ui.Box { h: .Fixed(height), style: st }) { mut v =>
+        let lines = s.detail.lines()
+        let n = (height / LINE).to_u64() + 1
+        for i in s.top..std.num.min(s.top + n, lines.len()) { code_line(mut v, i, lines[i], t) }
+    }
+}
+
+priv fn hint(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, height: f32) {
+    let ink = v.style(type_of(14.0, ui.FACE_REGULAR, t.muted))
+    v.col("hint", ui.Box { h: .Fixed(height), align: .Center, justify: .Center }) { mut v => v.text("h", s.hint, ink) }
+}
+
+priv fn footer(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, now_ns: u64) {
+    let small = ui.Font.sized(12.0, ui.FACE_MEDIUM)
+    let muted = v.style(ui.Style { font: small, color: .Some(t.muted) })
+    let strong = v.style(ui.Style { font: small, color: .Some(t.text) })
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line) }) })
+    v.row("foot", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        let toast = !s.toast.is_empty() && now_ns < s.toast_until
+        let drop = v.style(ui.Style { bg: .Some(if toast && s.toast_bad { t.bad } else if toast { ui.Color.from_rgb(0x35a16b, 1.0) } else { t.accent }), radius: 4.0 })
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: drop })
+        let left = if toast { s.toast.clone() } else if s.page.is_empty() { "Bloodcast" } else if s.command(s.page) is .Some(i) { s.commands[i].title.clone() } else { "Permissions" }
+        v.text_box("left", left, .Fill, .Hug, if toast { strong } else { muted })
+        if s.sel < s.rows.len() && s.detail.is_empty() || (!s.detail.is_empty() && !s.rows.is_empty()) {
+            let r = s.rows[std.num.min(s.sel, s.rows.len() - 1)]
+            if !(r.pin is .None) {
+                v.text("pl", if r.pin is .Copy(_) { "Copy Path" } else { "Pin" }, muted)
+                cap(mut v, "p1", "Ctrl", t)
+                cap(mut v, "p2", "P", t)
+            }
+            if !(r.drop is .None) {
+                v.text("dl", "Delete", muted)
+                cap(mut v, "d1", "Ctrl", t)
+                cap(mut v, "d2", "D", t)
+            }
+            if !r.alt_verb.is_empty() {
+                v.text("al", r.alt_verb, muted)
+                cap(mut v, "a1", "Ctrl", t)
+                cap(mut v, "a2", "↵", t)
+            }
+            if !(r.act is .None) {
+                v.text("rl", r.verb, strong)
+                cap(mut v, "r1", "↵", t)
+            }
+        } else if !s.detail.is_empty() {
+            v.text("rl", "Copy", strong)
+            cap(mut v, "r1", "↵", t)
+        }
+    }
+}
+
+pub fn field_id() -> ui.Id { ui.key("root").child("panel").child("head").child("q") }
+
+pub fn draw(s: State, now_ns: u64, mut v: ui.View<Msg>) {
+    let t = bloodcast.look.palette(s.settings.theme)
+    // Opening fades and settles in; both restart because the spring's name changes per showing.
+    let shown = v.spring("in${s.shows % 2}", if s.visible { 1.0 } else { 0.0 }, motion.SNAP)
+    let ease = std.num.clamp(shown, 0.0f32, 1.0f32)
+    v.col("root", ui.Box { h: .Fill, pad: ui.Insets.all(MARGIN) }) { mut v =>
+        let panel = v.style(ui.Style {
+            bg: .Some(t.bg), radius: 14.0, border_w: 1.0, border: .Some(t.edge), clip_children: true
+            shadow_blur: 26.0, shadow_dy: 9.0, shadow_alpha: t.shadow
+            opacity: ease, scale: 0.97 + 0.03 * ease
+        })
+        v.col("panel", ui.Box { w: .Fixed(WIDTH), h: .Fixed(HEIGHT), style: panel }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 12.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+                if s.page.is_empty() {
+                    v.canvas_static("glass", ui.Size { w: 18.0, h: 18.0 }) { mut c => bloodcast.look.icon(mut c, .Search, t.muted) }
+                } else {
+                    v.row("up", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(t.key), hover_bg: .Some(t.pick), radius: 7.0 }) }) { mut v =>
+                        v.on_click(.Back)
+                        v.canvas_static("a", ui.Size { w: 18.0, h: 18.0 }) { mut c =>
+                            let st = ui.canvas.StrokeStyle { width: 1.6, ink: t.text }
+                            c.line(ui.canvas.Pt { x: 10.8, y: 4.8 }, ui.canvas.Pt { x: 6.6, y: 9.0 }, st)
+                            c.line(ui.canvas.Pt { x: 6.6, y: 9.0 }, ui.canvas.Pt { x: 10.8, y: 13.2 }, st)
+                        }
+                    }
+                }
+                let ink = v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_REGULAR), color: .Some(if s.query.is_empty() { t.faint } else { t.text }), caret_ink: .Some(t.accent), bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()) })
+                v.field("q", s.placeholder(), s.query, ui.FieldSpec { h: .Fixed(30.0), style: ink }) { move x => .Typed(x) }
+                v.on_key(.Up, ui.Mods {}, .Move(-1))
+                v.on_key(.Down, ui.Mods {}, .Move(1))
+                v.on_key(.Tab, ui.Mods {}, .Move(1))
+                v.on_key(.Tab, ui.Mods { shift: true }, .Move(-1))
+                v.on_key(.PageUp, ui.Mods {}, .Move(-7))
+                v.on_key(.PageDown, ui.Mods {}, .Move(7))
+                v.on_key(.Enter, ui.Mods {}, .Run)
+                v.on_key(.Enter, ui.Mods { cmd: true }, .Alt)
+                v.on_key(.Escape, ui.Mods {}, .Back)
+                v.on_key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Pin)
+                v.on_key(.Char { ch: 'd' }, ui.Mods { cmd: true }, .Drop)
+                v.on_key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+                if s.query.is_empty() && !s.page.is_empty() { v.on_key(.Backspace, ui.Mods {}, .Erase) }
+                if s.pending || s.indexing { v.text("busy", "Working…", v.style(type_of(12.0, ui.FACE_REGULAR, t.faint))) }
+            }
+            v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line) }) })
+            v.col("body", ui.Box { h: .Fixed(BODY + PAD * 2.0), pad: ui.Insets.all(PAD) }) { mut v =>
+                v.on_input_masked(ui.InputMask.of(.Wheel)) { move e => match e.kind { .Wheel { dy, .. } => .Send(.Scroll(if dy > 0.0 { 1 } else { -1 })), _ => .Pass } }
+                if s.rows.is_empty() && s.detail.is_empty() {
+                    hint(mut v, s, t, BODY)
+                } else if s.detail.is_empty() {
+                    if s.page == "cpu" && s.cpu_trace.len() > 1 { trace(mut v, s, t); list(mut v, s, t, BODY - 90.0) } else { list(mut v, s, t, BODY) }
+                } else {
+                    let above: f32 = if s.rows.is_empty() { 0.0 } else { ROW + 6.0 }
+                    if !s.rows.is_empty() { row(mut v, s.rows[0], 0, t); v.spacer("sp", .Fill, .Fixed(6.0)) }
+                    text_pane(mut v, s, t, BODY - above)
+                }
+            }
+            footer(mut v, s, t, now_ns)
+        }
+    }
+    v.key(.Escape, ui.Mods {}, .Back)
+    v.key(.Hotkey { id: 1 }, ui.Mods {}, .Toggle)
+}

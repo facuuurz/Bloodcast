@@ -1,0 +1,129 @@
+/// Work that could stall a frame runs on worker threads: walking the home folder, listing
+/// applications, HTTP, extensions, and starting programs.
+namespace bloodcast.worker
+
+pub enum Job {
+    Apps { places: bloodcast.paths.Places }
+    Index { root: str }
+    Processes
+    Http { token: u64, text: str }
+    Extension { token: u64, call: bloodcast.ext.Call }
+    Open { path: str }
+    Start { app: bloodcast.apps.App }
+    Autostart { on: bool, exe: str, places: bloodcast.paths.Places }
+}
+
+pub enum Done {
+    Apps { apps: Vec<bloodcast.apps.App> }
+    Index { index: bloodcast.files.Index }
+    Processes { reading: bloodcast.sysinfo.Reading }
+    Http { token: u64, output: bloodcast.Output }
+    Extension { token: u64, output: bloodcast.Output }
+    Opened { ok: bool, what: str }
+    Autostart { ok: bool, on: bool }
+}
+
+pub struct Request { pub method: str, pub url: str, pub headers: Vec<(str, str)> = [], pub body: str = "" }
+
+/// `[METHOD] url [Name:value ...] [body]`. A body starts with `{`, `[` or `body=`.
+pub fn parse_request(text: str) -> Option<Request> {
+    let t = text.trim()
+    if t.is_empty() { return .None }
+    let first_end = t.find(" ") ?? t.len()
+    let first: str = std.text.upper(t[0..first_end]).clone()
+    let known = first == "GET" || first == "POST" || first == "PUT" || first == "PATCH" || first == "DELETE" || first == "HEAD"
+    let rest: str = if known { t[first_end..t.len()].clone() } else { t.clone() }
+    rest = rest.trim()
+    if rest.is_empty() { return .None }
+    let end = rest.find(" ") ?? rest.len()
+    let url: str = rest[0..end].clone()
+    if !url.contains("://") {
+        let local = url.starts_with("localhost") || url.starts_with("127.0.0.1")
+        url = if local { "http://$url" } else { "https://$url" }
+    }
+    if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() < 11 { return .None }
+    let r = Request { method: if known { first } else { "GET" }, url }
+    let tail: str = rest[end..rest.len()].clone()
+    tail = tail.trim()
+    while !tail.is_empty() {
+        if tail.starts_with("{") || tail.starts_with("[") { r.body = tail.clone(); break }
+        if tail.starts_with("body=") { r.body = tail[5..tail.len()].clone(); break }
+        let to = tail.find(" ") ?? tail.len()
+        let word: str = tail[0..to].clone()
+        let colon = word.find(":") catch { _ => return .None }
+        r.headers.push((word[0..colon].clone(), word[colon + 1..word.len()].clone()))
+        let next: str = tail[to..tail.len()].clone()
+        tail = next.trim()
+    }
+    if !known && !r.body.is_empty() { r.method = "POST" }
+    .Some(r)
+}
+
+priv fn send(text: str) -> bloodcast.Output needs { http.Client, std.sys.Clock } {
+    let .Some(q) = parse_request(text) else { return bloodcast.Output.hint_only("Type an address, such as GET https://api.github.com/zen") }
+    let method = match q.method {
+        "POST" => http.Method.Post
+        "PUT" => http.Method.Put
+        "PATCH" => http.Method.Patch
+        "DELETE" => http.Method.Delete
+        "HEAD" => http.Method.Head
+        _ => http.Method.Get
+    }
+    // The person typed the address, so plain HTTP and private hosts are theirs to reach.
+    let req = http.ClientRequest.new(method, q.url).with_max_response_bytes(4_194_304).with_timeout(http.ClientTimeout { total_ms: 20_000 })
+    for h in q.headers { req = req.with_header(h.0, h.1) catch { _ => return bloodcast.Output.hint_only("${h.0} is not a valid header") } }
+    if !q.body.is_empty() {
+        req = req.with_text_body(q.body)
+        if q.body.starts_with("{") || q.body.starts_with("[") { req = req.with_header("content-type", "application/json") catch { _ => return bloodcast.Output.hint_only("bad request") } }
+    }
+    let from = std.sys.Clock.now()
+    let r = http.Client.execute(req) catch { e => return bloodcast.Output.text("The request failed\n\n$e") }
+    let ms = (std.sys.Clock.now() - from) / 1_000_000
+    let body = std.text.from_utf8_lossy(r.body)
+    let shown = std.json.format_pretty(body) catch { _ => body.clone() }
+    let kind = r.headers.get("content-type") ?? "unknown type"
+    let good = r.status < 400
+    let out = bloodcast.Output { detail: if shown.is_empty() { "(empty body)" } else { shown.clone() } }
+    out.rows.push(bloodcast.Row { icon: .Globe, tint: if good { .Green } else { .Red }, title: "${r.status}  ${q.method} ${q.url}", sub: "$kind, ${bloodcast.human_bytes(r.body.len())}", tag: "$ms ms", verb: "Copy Body", act: .Copy(shown) })
+    out
+}
+
+pub fn perform(move j: Job, stop: || -> bool) -> Done needs { std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client, bloodcast.unix.Unix, bloodcast.win.Win } {
+    match move j {
+        .Apps(places) => .Apps(bloodcast.apps.list(places))
+        .Index(root) => .Index(bloodcast.files.build(root, stop))
+        .Processes => .Processes(bloodcast.sysinfo.read(true))
+        .Http { token, text } => .Http { token, output: send(text) }
+        .Extension { token, call } => .Extension { token, output: bloodcast.ext.run(call) }
+        .Open(path) => .Opened { ok: bloodcast.launch.open(path), what: path.clone() }
+        .Start(app) => .Opened { ok: bloodcast.launch.start(app), what: app.name.clone() }
+        .Autostart { on, exe, places } => .Autostart { ok: bloodcast.launch.autostart(on, exe, places), on }
+    }
+}
+
+/// Takes jobs until the queue closes.
+pub fn serve(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client, bloodcast.unix.Unix, bloodcast.win.Win } {
+    loop {
+        let j = jobs.recv() catch { _ => return }
+        let d = perform(move j, { => jobs.is_closed() })
+        let _ = done.send(move d)
+    }
+}
+
+test "requests parse" {
+    let .Some(a) = parse_request("api.github.com/zen") else { assert false; return }
+    assert a.method == "GET" && a.url == "https://api.github.com/zen"
+    let .Some(b) = parse_request("post localhost:3000/x X-A:1 {\"a\": 1}") else { assert false; return }
+    assert b.method == "POST" && b.url == "http://localhost:3000/x" && b.headers[0].0 == "X-A" && b.body == "{\"a\": 1}"
+    let .Some(c) = parse_request("https://a.dev [1]") else { assert false; return }
+    assert c.method == "POST"
+    assert parse_request("GET") is .None && parse_request("ftp://a.b/c") is .None && parse_request("") is .None
+}
+
+test "a request shows status, type and formatted body" {
+    provide { std.sys.Clock.Fixed, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/a", 200, "{\"ok\":true}")
+        let o = send("GET https://x.dev/a")
+        assert o.rows[0].title.starts_with("200  GET") && o.detail == "{\n  \"ok\": true\n}"
+    }
+}

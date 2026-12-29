@@ -1,0 +1,94 @@
+/// Parses shortcuts such as `ctrl+shift+space` for both systems.
+namespace bloodcast.shortcut
+
+@derive(Copy, Eq, Show)
+pub struct Chord {
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub shift: bool = false
+    pub meta: bool = false
+    /// X11 keysym of the unshifted key.
+    pub keysym: u32 = 0
+    /// Windows virtual-key code.
+    pub vk: u32 = 0
+}
+
+/// A chord needs a real modifier: a bare or Shift-only letter would swallow ordinary typing.
+pub fn parse(text: str) -> Option<Chord> {
+    let c = Chord {}
+    let keys: u64 = 0
+    for raw in std.text.lower(text.trim()).split("+") {
+        let w = raw.trim()
+        match w {
+            "ctrl" | "control" => c.ctrl = true
+            "alt" | "option" => c.alt = true
+            "shift" => c.shift = true
+            "super" | "win" | "meta" | "cmd" => c.meta = true
+            "space" => { c.keysym = 0x20; c.vk = 0x20; keys += 1 }
+            "enter" => { c.keysym = 0xff0d; c.vk = 0x0d; keys += 1 }
+            "tab" => { c.keysym = 0xff09; c.vk = 0x09; keys += 1 }
+            _ => {
+                keys += 1
+                if w.len() == 1 && ((w.byte(0) >= 'a' && w.byte(0) <= 'z') || (w.byte(0) >= '0' && w.byte(0) <= '9')) {
+                    let b = w.byte(0)
+                    c.keysym = b.to_u32()
+                    c.vk = std.text.ascii_upper(b).to_u32()
+                } else if w.len() >= 2 && w.byte(0) == 'f' {
+                    let digits: str = w[1..w.len()].clone()
+                    let n = std.num.parse_u64(digits) catch { _ => return .None }
+                    if n < 1 || n > 12 { return .None }
+                    c.keysym = 0xffbd + n.to_u32()
+                    c.vk = 0x6f + n.to_u32()
+                } else {
+                    return .None
+                }
+            }
+        }
+    }
+    if keys != 1 || !(c.ctrl || c.alt || c.meta) { return .None }
+    .Some(c)
+}
+
+/// X modifier mask: Shift 1, Control 4, Mod1 8, Mod4 64.
+pub fn Chord.x_mods(c: Chord) -> u16 {
+    let m: u16 = 0
+    if c.shift { m |= 1 }
+    if c.ctrl { m |= 4 }
+    if c.alt { m |= 8 }
+    if c.meta { m |= 64 }
+    m
+}
+
+/// `pkg/ui` modifier bits, where Ctrl is `cmd` (1) and the Windows key is `ctrl` (8).
+pub fn Chord.ui_mods(c: Chord) -> u64 {
+    let m: u64 = 0
+    if c.ctrl { m |= 1 }
+    if c.shift { m |= 2 }
+    if c.alt { m |= 4 }
+    if c.meta { m |= 8 }
+    m
+}
+
+/// `Ctrl + Shift + Space`.
+pub fn pretty(text: str) -> str {
+    let out = ""
+    for w in text.split("+") {
+        let t = w.trim()
+        if t.is_empty() { continue }
+        if !out.is_empty() { out.push(" + ") }
+        let head: str = t[0..1].clone()
+        let tail: str = t[1..t.len()].clone()
+        out.push(std.text.upper(head))
+        out.push(tail)
+    }
+    out
+}
+
+test "shortcuts parse, and unsafe ones are refused" {
+    let .Some(c) = parse("Ctrl + Shift + Space") else { assert false; return }
+    assert c.ctrl && c.shift && !c.alt && c.keysym == 32 && c.x_mods() == 5
+    assert parse("alt+k") == .Some(Chord { alt: true, keysym: 107, vk: 75 })
+    assert parse("super+f12") == .Some(Chord { meta: true, keysym: 0xffc9, vk: 0x7b })
+    assert parse("space") is .None && parse("shift+a") is .None && parse("ctrl+") is .None && parse("ctrl+a+b") is .None && parse("ctrl+f13") is .None
+    assert pretty("ctrl+space") == "Ctrl + Space"
+}

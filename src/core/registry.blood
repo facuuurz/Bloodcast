@@ -1,0 +1,72 @@
+/// Every command Bloodcast knows: the built-in table, plus whatever extensions register.
+namespace bloodcast
+
+@derive(Copy, Eq, Show)
+pub enum Group { System, Productivity, Files, Developer, Extensions, Bloodcast }
+
+pub fn Group.label(g: Group) -> str {
+    match g {
+        .System => "System"
+        .Productivity => "Productivity"
+        .Files => "Files"
+        .Developer => "Developer Tools"
+        .Extensions => "Extensions"
+        .Bloodcast => "Bloodcast"
+    }
+}
+
+pub struct Command {
+    pub id: str
+    pub title: str
+    pub group: Group
+    pub icon: Icon
+    pub tint: Tint
+    /// Extra words the search matches.
+    pub words: str = ""
+    /// Placeholder of the command's search field.
+    pub ask: str = "Type to filter…"
+    /// Refreshes once a second while open.
+    pub live: bool = false
+}
+
+pub fn builtins() -> Vec<Command> {
+    [
+        Command { id: "cpu", title: "CPU Usage", group: .System, icon: .Cpu, tint: .Blue, words: "processor load cores performance", ask: "CPU usage", live: true }
+        Command { id: "memory", title: "Memory Usage", group: .System, icon: .Memory, tint: .Purple, words: "ram swap performance", ask: "Memory usage", live: true }
+        Command { id: "disk", title: "Disk Usage", group: .System, icon: .Disk, tint: .Orange, words: "storage space drive volume", ask: "Filter disks…", live: true }
+        Command { id: "processes", title: "Running Processes", group: .System, icon: .Process, tint: .Red, words: "task manager pid ps top", ask: "Filter processes…", live: true }
+        Command { id: "network", title: "Network Information", group: .System, icon: .Network, tint: .Teal, words: "ip address interface traffic wifi ethernet", ask: "Filter interfaces…", live: true }
+        Command { id: "uptime", title: "System Uptime", group: .System, icon: .Clock, tint: .Green, words: "boot started", ask: "System uptime", live: true }
+        Command { id: "calculator", title: "Calculator", group: .Productivity, icon: .Calc, tint: .Orange, words: "math sum percent", ask: "Type an expression, such as (120 + 15%) / 4" }
+        Command { id: "clipboard", title: "Clipboard History", group: .Productivity, icon: .Clipboard, tint: .Blue, words: "copy paste pin", ask: "Search what you copied…" }
+        Command { id: "dates", title: "Convert Date and Time", group: .Productivity, icon: .Calendar, tint: .Red, words: "unix timestamp epoch iso utc", ask: "now, 1735689600, 2026-12-25 or now + 3 days" }
+        Command { id: "units", title: "Convert Units", group: .Productivity, icon: .Ruler, tint: .Orange, words: "length weight temperature km miles", ask: "10 km to mi" }
+        Command { id: "notes", title: "Quick Notes", group: .Productivity, icon: .Note, tint: .Yellow, words: "write memo", ask: "Write a note, or search your notes…" }
+        Command { id: "timer", title: "Timer", group: .Productivity, icon: .Timer, tint: .Green, words: "countdown alarm pomodoro", ask: "10m tea, 1h30m or 45s", live: true }
+        Command { id: "stopwatch", title: "Stopwatch", group: .Productivity, icon: .Clock, tint: .Teal, words: "chronometer elapsed", ask: "Stopwatch", live: true }
+        Command { id: "files", title: "Search Files", group: .Files, icon: .File, tint: .Blue, words: "find open document", ask: "Search files by name…" }
+        Command { id: "folders", title: "Search Folders", group: .Files, icon: .Folder, tint: .Blue, words: "find open directory", ask: "Search folders by name…" }
+        Command { id: "extension", title: "Search Files by Extension", group: .Files, icon: .Search, tint: .Purple, words: "type pdf png", ask: "pdf report, or png,jpg holiday" }
+        Command { id: "json", title: "Format JSON", group: .Developer, icon: .Braces, tint: .Yellow, words: "pretty print validate", ask: "Paste JSON, or copy it first" }
+        Command { id: "base64", title: "Encode and Decode Base64", group: .Developer, icon: .Binary, tint: .Teal, words: "b64", ask: "Text or Base64" }
+        Command { id: "uuid", title: "Generate UUID", group: .Developer, icon: .Key, tint: .Green, words: "guid identifier v4 v7", ask: "How many? (5)" }
+        Command { id: "hash", title: "Generate Hash", group: .Developer, icon: .Hash, tint: .Purple, words: "sha256 sha512 md5 blake3 checksum digest", ask: "Text to hash" }
+        Command { id: "jwt", title: "Decode JWT", group: .Developer, icon: .Shield, tint: .Red, words: "json web token claims", ask: "Paste a token" }
+        Command { id: "url", title: "Encode and Decode URL", group: .Developer, icon: .Link, tint: .Blue, words: "percent escape query", ask: "Text or a URL" }
+        Command { id: "color", title: "Convert Color", group: .Developer, icon: .Palette, tint: .Pink, words: "hex rgb hsl oklch css", ask: "#dc2626, rgb(220 38 38) or hsl(0 72% 51%)" }
+        Command { id: "regex", title: "Test Regular Expression", group: .Developer, icon: .Regex, tint: .Yellow, words: "regexp pattern match", ask: "/(\\w+)@(\\w+)/ text to search" }
+        Command { id: "http", title: "Send HTTP Request", group: .Developer, icon: .Globe, tint: .Green, words: "fetch curl api get post rest", ask: "GET https://api.github.com/zen" }
+        Command { id: "extensions", title: "Manage Extensions", group: .Bloodcast, icon: .Puzzle, tint: .Purple, words: "plugins permissions enable disable reload", ask: "Filter extensions…" }
+        Command { id: "commands", title: "Command Preferences", group: .Bloodcast, icon: .Star, tint: .Yellow, words: "hide disable alias", ask: "Filter commands…" }
+        Command { id: "searches", title: "Search History", group: .Bloodcast, icon: .Search, tint: .Gray, words: "recent queries", ask: "Filter past searches…" }
+        Command { id: "settings", title: "Settings", group: .Bloodcast, icon: .Gear, tint: .Gray, words: "preferences theme shortcut startup configure", ask: "Filter settings, or type a new shortcut" }
+    ]
+}
+
+test "ids are unique and every command has a title" {
+    let all = builtins()
+    for i in 0..all.len() {
+        assert !all[i].title.is_empty() && !all[i].ask.is_empty()
+        for j in 0..i { assert all[i].id != all[j].id }
+    }
+}

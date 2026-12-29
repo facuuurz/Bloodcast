@@ -1,56 +1,233 @@
+/// Bloodcast: a native command launcher. This file owns the window, the shortcut and the loop.
 namespace bloodcast
 
-@derive(Copy, Eq)
-pub enum Msg { X11, Hide, Quit, Tick }
+priv const USAGE: str = "Bloodcast, a native command launcher written in Blood
 
-pub struct State { visible: bool = false, link: bloodcast.x11.Link = bloodcast.x11.Link.none(), shows: u64 = 0, clips: u64 = 0, last: str = "", host: u64 = 0 }
+  bloodcast            start in the background; the shortcut opens the window
+  bloodcast --show     start with the window open
+  bloodcast toggle     show or hide the running launcher (bind this on Wayland)
+  bloodcast bench      measure indexing and search on this machine
+  bloodcast --version
+"
 
-fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    let kind = ui.app.WindowKind.FloatingPanel { size: ui.Size { w: 760.0, h: 480.0 }, origin: .Some(ui.app.Point.new(340.0, 180.0)), focus: .Activating, visible: s.visible }
-    sh.window_with(ui.app.MAIN, "Bloodcast", ui.app.WindowSpec { kind })
-    if s.link.fd >= 0 { sh.fd(s.link.fd, .X11) }
+priv fn shell(s: State, now_ns: u64, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let size = ui.Size { w: WIDTH + MARGIN * 2.0, h: HEIGHT + MARGIN * 2.0 }
+    // The window is created hidden and only shown once its hints are set.
+    let kind = ui.app.WindowKind.FloatingPanel { size, origin: .Some(ui.app.Point.new(s.x, s.y)), focus: .Activating, close: .Ask, visible: s.visible && s.desk.dressed }
+    sh.window_with(ui.app.MAIN, "Bloodcast", ui.app.WindowSpec { kind, theme: if s.settings.theme == "light" { .Light } else { .Dark } })
+    sh.on_close(.Back)
+    sh.on_change { info => .Focus(info.focused) }
+    if s.desk.link.fd >= 0 { sh.fd(s.desk.link.fd, .X11) }
+    if std.os.target() is .Windows { sh.every("clip", std.time.millis(400), .ClipPoll) }
+    if s.visible && s.is_live() { sh.every("second", std.time.millis(1000), .Second) }
+    if s.desk.waiting > 0 { sh.every("jobs", std.time.millis(12), .JobPoll) }
+    if s.toast_until > now_ns && s.visible { sh.at("toast", s.toast_until, .Wake) }
+    for c in s.countdowns { if !c.done { sh.at("timer${c.id}", c.end_ns, .Wake) } }
 }
 
-fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
-    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x161618, 0.97)), radius: 14.0, pad: ui.Insets.all(24.0), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.12)) })
-    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: st }) { mut v =>
-        v.text("t", "shown ${s.shows} clips ${s.clips}: ${s.last}", ui.StyleId.none())
+/// Centers the panel on the display that holds the pointer, a little above the middle.
+priv fn place(mut s: State, host: u64) needs { ui.WindowHost } {
+    let m: Vec<ui.DisplayMetrics> = [ui.DisplayMetrics.zero()]
+    if host == 0 || ui.WindowHost.display_at_pointer(host, mut m) != 1 { return }
+    let r = m[0].visible.to_array()
+    s.x = r[0] + (r[2] - WIDTH) / 2.0 - MARGIN
+    s.y = r[1] + (r[3] - HEIGHT) * 0.36 - MARGIN
+}
+
+priv fn read_clipboard(host: u64) -> str needs { ui.WindowHost } {
+    let buf: Vec<u8> = Vec.filled(bloodcast.store.CLIP_MAX_BYTES + 1, 0)
+    let n = ui.WindowHost.clipboard_read(host, mut buf)
+    if n == 0 || n > bloodcast.store.CLIP_MAX_BYTES { return "" }
+    std.text.from_utf8_lossy(buf.view_of()[0..n])
+}
+
+/// Registers the configured shortcut. When another program holds it, tries common alternatives
+/// and reports the problem in Settings.
+priv fn bind(mut s: State) needs { ui.WindowHost, bloodcast.x11.Xcb } {
+    s.shortcut_ok = false
+    let tries: Vec<str> = [s.settings.shortcut.clone(), "ctrl+space", "ctrl+shift+space"]
+    for i in 0..tries.len() {
+        let .Some(c) = bloodcast.shortcut.parse(tries[i]) else { continue }
+        let ok = false
+        if std.os.target() is .Linux { ok = s.desk.link.grab(c.keysym, c.x_mods()) } else if s.desk.host != 0 { ok = ui.WindowHost.register_hotkey(s.desk.host, 1, c.vk.to_u64(), c.ui_mods()) == 1 }
+        if ok {
+            s.shortcut_ok = i == 0
+            if i > 0 { s.settings.shortcut = tries[i].clone() }
+            return
+        }
     }
-    v.key(.Escape, ui.Mods {}, .Hide)
-    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+}
+
+priv fn step(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, now: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, bloodcast.x11.Xcb, bloodcast.unix.Unix, bloodcast.win.Win } {
+    match move m {
+        .Typed(text) => {
+            s.query = text
+            s.past = .None
+            s.refresh(false, now)
+        }
+        .Move(by) => s.move_by(by, now)
+        .Scroll(by) => s.move_by(by, now)
+        .Run => {
+            if !s.rows.is_empty() {
+                let act = s.rows[if s.detail.is_empty() { s.sel } else { 0 }].act.clone()
+                s.perform(act, now)
+            } else if !s.detail.is_empty() {
+                s.perform(.Copy(s.detail.clone()), now)
+            }
+        }
+        .Alt => if s.sel < s.rows.len() { let act = s.rows[s.sel].alt.clone(); s.perform(act, now) }
+        .Pin => if s.sel < s.rows.len() { let act = s.rows[s.sel].pin.clone(); s.perform(act, now) }
+        .Drop => if s.sel < s.rows.len() { let act = s.rows[s.sel].drop.clone(); s.perform(act, now) }
+        .Click(i) => if i < s.rows.len() { s.sel = i; let act = s.rows[i].act.clone(); s.perform(act, now) }
+        .Back => s.back(now)
+        .Erase => s.back(now)
+        .Toggle => if s.visible { s.hide() } else { place(mut s, s.desk.host); s.show(now) }
+        .Focus(on) => {
+            if s.focused && !on && s.visible && s.settings.hide_on_blur { s.hide() }
+            s.focused = on
+        }
+        .X11 => {
+            let copied = false
+            while s.desk.link.next() is .Some(e) {
+                match e {
+                    .Hotkey => if s.visible { s.hide() } else { place(mut s, s.desk.host); s.show(now) }
+                    .Clipboard => copied = true
+                }
+            }
+            if copied { s.clipped(read_clipboard(s.desk.host), now) }
+        }
+        .ClipPoll => {
+            let mark = bloodcast.win.clipboard_mark()
+            if mark != s.desk.mark {
+                if s.desk.mark != 0 { s.clipped(read_clipboard(s.desk.host), now) }
+                s.desk.mark = mark
+            }
+        }
+        .Second => {
+            if is_system(s.page) {
+                if s.page == "processes" || s.page == "cpu" || s.page == "memory" { s.jobs.push(.Processes) } else { s.receive(.Processes(bloodcast.sysinfo.read(false)), now) }
+            } else {
+                s.refresh(true, now)
+            }
+        }
+        .Wake => {
+            let _ = s.ring(now)
+        }
+        .JobPoll => {}
+        .Quit => s.quit = true
+    }
+    if s.copy_out is .Some(text) {
+        let _ = ui.WindowHost.clipboard_write(s.desk.host, text)
+        // Bloodcast's own copies belong in the history too.
+        s.clipped(text, now)
+        if std.os.target() is .Windows { s.desk.mark = bloodcast.win.clipboard_mark() }
+        s.copy_out = .None
+        s.hide()
+    }
+    if s.rebind { bind(mut s); s.rebind = false; s.refresh(true, now) }
+    s.settle()
+    if s.visible && !s.desk.was_visible { cmds.focus(field_id()) }
+    s.desk.was_visible = s.visible
+    if s.quit { cmds.quit() }
+}
+
+/// Where the running launcher listens for `bloodcast toggle`.
+priv fn socket_path() -> str needs { std.sys.Env } {
+    let dir = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"
+    "$dir/bloodcast.sock"
+}
+
+priv fn line(name: str, ns: u64) -> str { "  $name  ${std.text.fmt_f64_fixed(ns.to_f64() / 1.0e6, 3)} ms\n" }
+
+priv fn bench() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
+    let s = State { places: bloodcast.paths.find() }
+    s.register()
+    let t0 = std.sys.Clock.now()
+    s.apps = bloodcast.apps.list(s.places)
+    let t1 = std.sys.Clock.now()
+    s.index = bloodcast.files.build(s.places.home, { => false })
+    let t2 = std.sys.Clock.now()
+    std.sys.Stdio.write_out("Bloodcast benchmark\n  applications  ${s.apps.len()}\n  files and folders  ${s.index.len()}\n")?
+    std.sys.Stdio.write_out(line("list applications", t1 - t0))?
+    std.sys.Stdio.write_out(line("index home folder", t2 - t1))?
+    let cases: [(str, str); 6] = [("", "clip"), ("", "sys net"), ("", "128*4+2"), ("files", "main"), ("files", "read me"), ("extension", "md guide")]
+    for c in cases {
+        s.page = c.0.clone()
+        s.query = c.1.clone()
+        let times: Vec<u64> = []
+        for _ in 0..50u64 { s.refresh(false, 0); times.push(s.search_ns) }
+        times.sort()
+        std.sys.Stdio.write_out(line("${if c.0.is_empty() { "home" } else { c.0.clone() }} search “${c.1}”, median of 50", times[25]))?
+    }
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, bloodcast.x11.Xcb } {
-        let s = State {}
-        s.link = bloodcast.x11.connect()
-        let ok = s.link.grab(32, 8)
-        let w = s.link.watch_clipboard()
-        dbg((s.link.fd, ok, w))
-        let r = ui.app.Runner.open<ui.app.Main, Msg>()
-        while r.next(mut s, shell, draw, { mut s, move m, mut cmds =>
-            match m {
-                .X11 => {
-                    while s.link.next() is .Some(e) {
-                        match e {
-                            .Hotkey => { s.visible = !s.visible; if s.visible { s.shows += 1 } }
-                            .Clipboard => {
-                                s.clips += 1
-                                let buf: Vec<u8> = Vec.filled(4096, 0)
-                                let n = ui.WindowHost.clipboard_read(s.host, mut buf)
-                                dbg(n)
-                                s.last = std.text.from_utf8_lossy(buf.view_of()[0..std.num.min(n, 4096)])
-                            }
-                        }
-                    }
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, http.DnsLookup, bloodcast.x11.Xcb, bloodcast.unix.Unix, bloodcast.win.Win } {
+        let args = std.os.args()
+        let first = if args.len() > 0 { args[0].clone() } else { "" }
+        let show = false
+        match first {
+            "" => {}
+            "--show" => show = true
+            "--version" => { let _ = try std.sys.Stdio.write_out("bloodcast 0.1.0\n"); return 0 }
+            "bench" => { bench() catch { _ => return 1 }; return 0 }
+            "toggle" => {}
+            _ => { let _ = try std.sys.Stdio.write_out(USAGE); return if first == "--help" { 0 } else { 2 } }
+        }
+        let s = State { places: bloodcast.paths.find() }
+        s.exe = std.sys.Process.self_path() ?? "bloodcast"
+        s.restore()
+        s.desk.link = bloodcast.x11.connect()
+        let _ = s.desk.link.watch_clipboard()
+
+        let jobs = std.sync.Channel.unbounded<bloodcast.worker.Job>()
+        let guest = std.sync.Channel.unbounded<bloodcast.worker.Job>()
+        let done = std.sync.Channel.unbounded<bloodcast.worker.Done>()
+        let code: u8 = 0
+        scope {
+            // The person types these addresses, so plain HTTP and local servers are allowed.
+            let one = fork { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { bloodcast.worker.serve(jobs, done) } }
+            let two = fork { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { bloodcast.worker.serve(jobs, done) } }
+            // Extensions get their own thread and a client that refuses both.
+            let three = fork { provide { http.ClientFetch(http.ClientFetchConfig.default()) } { bloodcast.worker.serve(guest, done) } }
+
+            s.jobs.push(.Apps(s.places_copy()))
+            let r = ui.app.Runner.open<ui.app.Main, Msg>()
+            r.set_quit_policy(.Explicit)
+            loop {
+                for j in move std.mem.take(mut s.jobs) {
+                    s.desk.waiting += 1
+                    let _ = if j is .Extension { .. } { guest.send(move j) } else { jobs.send(move j) }
                 }
-                .Hide => s.visible = false
-                .Quit => cmds.quit()
-                .Tick => {}
+                let more = r.next(mut s, { s, mut sh => shell(s, ui.WindowHost.now_ns(), mut sh) }, { _, s, mut v => draw(s, ui.WindowHost.now_ns(), mut v) }, { mut s, move m, mut cmds => step(mut s, move m, mut cmds, ui.WindowHost.now_ns()) })
+                if !more { break }
+                while (done.try_recv()).ok() is .Some(x) {
+                    s.desk.waiting -= 1
+                    s.receive(move x, ui.WindowHost.now_ns())
+                    s.settle()
+                    r.invalidate_all()
+                }
+                if s.desk.host == 0 {
+                    s.desk.host = r.window_handle(ui.app.MAIN)
+                    if s.desk.host == 0 { code = 2; break }
+                    let _ = s.desk.link.undecorate("Bloodcast")
+                    bind(mut s)
+                    s.desk.dressed = true
+                    if show { place(mut s, s.desk.host); s.show(ui.WindowHost.now_ns()) }
+                    r.wake_now()
+                }
             }
-        }) { if s.host == 0 { s.host = r.window_handle(ui.app.MAIN); dbg(s.link.undecorate("Bloodcast")) } }
-        r.close()
-        s.link.close()
+            r.close()
+            jobs.close()
+            guest.close()
+            one.join_ok()
+            two.join_ok()
+            three.join_ok()
+        }
+        s.desk.link.close()
+        jobs.release()
+        guest.release()
+        done.release()
+        return code
     }
-    0
 }

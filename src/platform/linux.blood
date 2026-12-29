@@ -1,7 +1,7 @@
 /// Linux readings from `/proc`, plus the desktop's own ways of opening files and applications.
 namespace bloodcast.unix
 
-pub extern service Unix {
+pub shareable extern service Unix {
     /// `struct statvfs` is 112 bytes on 64-bit Linux.
     @target(os: "linux")
     priv fn statvfs(path: std.ffi.CStr, @ptr mut out: [u64]) -> i32 = "statvfs"
@@ -96,6 +96,8 @@ priv fn disks() -> Vec<bloodcast.sysinfo.Disk> needs { std.sys.Fs, Unix } {
     for line in read("/proc/mounts").lines() {
         let f = fields(line)
         if f.len() < 3 || !f[0].starts_with("/dev/") || f[0].starts_with("/dev/loop") || seen.contains(f[0]) { continue }
+        // Read-only images are always 100 % full and say nothing about free space.
+        if f[2] == "squashfs" || f[2] == "erofs" || f[2] == "iso9660" { continue }
         seen.push(f[0].clone())
         let v: Vec<u64> = Vec.filled(16, 0)
         let mount = f[1].replace("\\040", " ")

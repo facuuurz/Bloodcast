@@ -1,0 +1,373 @@
+/// The one place where choosing a row has an effect.
+namespace bloodcast
+
+priv const CLIP_LIMITS: [u64; 5] = [50, 100, 200, 500, 1000]
+
+pub fn State.settings_path(s: State) -> str { "${s.places.config}/settings.json" }
+
+priv fn save_settings(s: State) needs { std.sys.Fs } { let _ = bloodcast.store.save(s.settings_path(), s.settings) }
+priv fn save_history(s: State) needs { std.sys.Fs } { let _ = bloodcast.store.save("${s.places.data}/history.json", s.history) }
+priv fn save_clips(s: State) needs { std.sys.Fs } { let _ = bloodcast.store.save("${s.places.data}/clipboard.json", s.clips) }
+priv fn save_notes(s: State) needs { std.sys.Fs } { let _ = bloodcast.store.save("${s.places.data}/notes.json", s.notes) }
+
+priv fn next_theme(t: str) -> str { match t { "dark" => "light", "light" => "blood", _ => "dark" } }
+
+/// Reads everything from disk and creates the private data folder.
+pub fn State.restore(mut s: State) needs { std.sys.Fs } {
+    bloodcast.store.private_dir(s.places.config)
+    bloodcast.store.private_dir(s.places.data)
+    s.settings = bloodcast.store.load(s.settings_path(), bloodcast.store.Settings {})
+    s.settings.clipboard_limit = std.num.clamp(s.settings.clipboard_limit, 1, 5000)
+    s.history = bloodcast.store.load("${s.places.data}/history.json", bloodcast.store.History {})
+    s.clips = bloodcast.store.load("${s.places.data}/clipboard.json", bloodcast.store.Clips {})
+    s.clips.trim_to(s.settings.clipboard_limit)
+    s.notes = bloodcast.store.load("${s.places.data}/notes.json", bloodcast.store.Notes {})
+    if !(std.sys.Fs.exists(s.settings_path()) ?? true) { save_settings(s) }
+    s.reload_extensions()
+}
+
+pub fn State.reload_extensions(mut s: State) needs { std.sys.Fs } {
+    let root = "${s.places.data}/extensions"
+    if !(std.sys.Fs.exists(root) ?? true) { std.sys.Fs.make_dir_all(root) catch { _ => return } }
+    s.extensions = bloodcast.ext.scan(root)
+    s.register()
+}
+
+/// Opens a page, or the home list when `id` is empty.
+pub fn State.go(mut s: State, id: str, query: str, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    if s.page.is_empty() { s.home_query = s.query.clone() }
+    s.page = id.clone()
+    s.query = query.clone()
+    s.token += 1
+    s.pending = false
+    s.answered = ""
+    s.past = .None
+    let wants_index = id == "files" || id == "folders" || id == "extension"
+    let old = s.indexed_ns == 0 || now_ns > s.indexed_ns + 300_000_000_000
+    if wants_index && old && !s.indexing {
+        s.indexing = true
+        s.jobs.push(.Index(s.places.home.clone()))
+    }
+    if s.is_live() && bloodcast.is_system(id) { s.jobs.push(.Processes) }
+    if id == "extensions" { s.reload_extensions() }
+    s.refresh(false, now_ns)
+}
+
+pub fn is_system(id: str) -> bool {
+    match id { "cpu" | "memory" | "disk" | "processes" | "network" | "uptime" => true, _ => false }
+}
+
+/// Escape: close the page, then clear the query, then hide the window.
+pub fn State.back(mut s: State, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    if !s.page.is_empty() {
+        let up = if s.page.starts_with("consent:") { "extensions" } else { "" }
+        let q = if up.is_empty() { s.home_query.clone() } else { "" }
+        let from = s.page.clone()
+        s.go(up, q, now_ns)
+        // Come back to the row the page was opened from.
+        for i in 0..s.rows.len() { if s.rows[i].id == from { s.sel = i; break } }
+        return
+    }
+    if !s.query.is_empty() {
+        s.query = ""
+        s.past = .None
+        s.refresh(false, now_ns)
+        return
+    }
+    s.hide()
+}
+
+pub fn State.hide(mut s: State) { s.visible = false }
+
+/// Shows the window on a clean home list.
+pub fn State.show(mut s: State, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    s.visible = true
+    s.shows += 1
+    s.toast = ""
+    s.home_query = ""
+    s.go("", "", now_ns)
+}
+
+priv fn copy(mut s: State, text: str, what: str, now_ns: u64) {
+    s.copy_out = .Some(text.clone())
+    s.say(what, false, now_ns)
+}
+
+/// Does what `act` says. `now_ns` is the UI clock.
+pub fn State.perform(mut s: State, act: Action, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let now_s = std.sys.Clock.wall().ns / 1_000_000_000
+    if !(act is .None) && !s.query.trim().is_empty() && !(act is .HistoryClear) && s.page.is_empty() { s.history.asked(s.query); save_history(s) }
+    match act {
+        .None => {}
+        .Open { id, query } => {
+            if s.page.is_empty() && !id.is_empty() { s.history.note(id, now_s); save_history(s) }
+            s.go(id, query, now_ns)
+        }
+        .Copy(text) => copy(mut s, text, "Copied", now_ns)
+        .OpenPath(path) => { s.jobs.push(.Open(path.clone())); s.hide() }
+        .Launch(id) => {
+            for a in s.apps {
+                if a.id != id { continue }
+                s.jobs.push(.Start(bloodcast.apps.App { id: a.id.clone(), name: a.name.clone(), argv: a.argv.clone(), terminal: a.terminal }))
+            }
+            s.history.note("app:$id", now_s)
+            save_history(s)
+            s.hide()
+        }
+        .ClipCopy(id) => {
+            if s.clips.find(id) is .Some(i) {
+                let text = s.clips.items[i].text.clone()
+                let _ = s.clips.add(text, now_s, s.settings.clipboard_limit)
+                save_clips(s)
+                copy(mut s, text, "Copied", now_ns)
+                s.refresh(false, now_ns)
+            }
+        }
+        .ClipPin(id) => {
+            if s.clips.find(id) is .Some(i) {
+                s.clips.items[i].pinned = !s.clips.items[i].pinned
+                let on = s.clips.items[i].pinned
+                s.say(if on { "Pinned" } else { "Unpinned" }, false, now_ns)
+                save_clips(s)
+                s.refresh(true, now_ns)
+            }
+        }
+        .ClipDelete(id) => {
+            if s.clips.find(id) is .Some(i) {
+                let _ = try s.clips.items.remove(i)
+                save_clips(s)
+                s.say("Deleted", false, now_ns)
+                s.refresh(true, now_ns)
+            }
+        }
+        .ClipClear => {
+            s.clips.trim_to(0)
+            save_clips(s)
+            s.say("Clipboard history cleared", false, now_ns)
+        }
+        .NoteAdd(text) => {
+            s.notes.items.reverse()
+            s.notes.items.push(bloodcast.store.Note { id: s.notes.next, text: text.clone(), at: now_s })
+            s.notes.items.reverse()
+            s.notes.next += 1
+            save_notes(s)
+            s.say("Note saved", false, now_ns)
+            s.go("notes", "", now_ns)
+        }
+        .NoteDelete(id) => {
+            for i in 0..s.notes.items.len() { if s.notes.items[i].id == id { let _ = try s.notes.items.remove(i); break } }
+            save_notes(s)
+            s.say("Note deleted", false, now_ns)
+            s.refresh(true, now_ns)
+        }
+        .TimerStart { seconds, label } => {
+            s.countdowns.push(Countdown { id: s.next_id, label: label.clone(), total: seconds, end_ns: now_ns + seconds * 1_000_000_000 })
+            s.next_id += 1
+            s.query = ""
+            s.say("Timer started", false, now_ns)
+            s.refresh(false, now_ns)
+            for i in 0..s.rows.len() { if s.rows[i].section == "Running" { s.sel = i; break } }
+        }
+        .TimerCancel(id) => {
+            for i in 0..s.countdowns.len() { if s.countdowns[i].id == id { let _ = try s.countdowns.remove(i); break } }
+            s.refresh(true, now_ns)
+        }
+        .WatchToggle => {
+            s.watch.before_ns = s.watch.elapsed(now_ns)
+            s.watch.running = !s.watch.running
+            s.watch.since_ns = now_ns
+            s.refresh(true, now_ns)
+        }
+        .WatchReset => { s.watch = Watch {}; s.refresh(true, now_ns) }
+        .HttpSend(text) => {
+            s.token += 1
+            s.pending = true
+            s.jobs.push(.Http { token: s.token, text: text.clone() })
+            s.refresh(true, now_ns)
+        }
+        .ExtRun { ext, command } => start_extension(mut s, ext, command, now_s, now_ns)
+        .ExtToggle(id) => toggle_extension(mut s, id, now_ns)
+        .ExtGrant(id) => {
+            for e in s.extensions {
+                if e.manifest.id == id { s.set_decision(bloodcast.store.Decision { id: id.clone(), enabled: true, granted: e.manifest.permissions.clone() }); break }
+            }
+            save_settings(s)
+            s.register()
+            s.say("Enabled", false, now_ns)
+            s.go("extensions", "", now_ns)
+        }
+        .ExtReload => { s.reload_extensions(); s.say("${s.extensions.len()} extensions read", false, now_ns); s.refresh(true, now_ns) }
+        .SetTheme => { s.settings.theme = next_theme(s.settings.theme); save_settings(s); s.refresh(true, now_ns) }
+        .SetShortcut(text) => { s.settings.shortcut = std.text.lower(text).replace(" ", ""); save_settings(s); s.rebind = true; s.query = ""; s.refresh(false, now_ns) }
+        .SetClipLimit => {
+            let next = CLIP_LIMITS[0]
+            for l in CLIP_LIMITS { if l > s.settings.clipboard_limit { next = l; break } }
+            s.settings.clipboard_limit = next
+            s.clips.trim_to(next)
+            save_settings(s)
+            save_clips(s)
+            s.refresh(true, now_ns)
+        }
+        .SetAutostart => {
+            let on = !s.settings.autostart
+            s.jobs.push(.Autostart { on, exe: s.exe.clone(), places: copy_places(s.places) })
+        }
+        .SetHideOnBlur => { s.settings.hide_on_blur = !s.settings.hide_on_blur; save_settings(s); s.refresh(true, now_ns) }
+        .CommandToggle(id) => {
+            let keep: Vec<str> = []
+            for d in s.settings.disabled { if d != id { keep.push(d.clone()) } }
+            // Settings and these two pages always stay reachable.
+            if keep.len() == s.settings.disabled.len() {
+                if id == "settings" || id == "commands" { s.say("This one is needed to undo changes", true, now_ns); return }
+                keep.push(id.clone())
+            }
+            s.settings.disabled = keep
+            save_settings(s)
+            s.refresh(true, now_ns)
+        }
+        .HistoryUse(text) => { s.home_query = text.clone(); s.go("", text, now_ns) }
+        .HistoryClear => { s.history = bloodcast.store.History {}; save_history(s); s.say("History cleared", false, now_ns) }
+        .Refresh => s.refresh(true, now_ns)
+        .Quit => s.quit = true
+    }
+}
+
+priv fn copy_places(p: bloodcast.paths.Places) -> bloodcast.paths.Places {
+    bloodcast.paths.Places { home: p.home.clone(), config: p.config.clone(), data: p.data.clone(), app_dirs: p.app_dirs.clone(), app_ext: p.app_ext.clone(), autostart: p.autostart.clone() }
+}
+
+pub fn State.places_copy(s: State) -> bloodcast.paths.Places { copy_places(s.places) }
+
+priv fn toggle_extension(mut s: State, id: str, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    for e in s.extensions {
+        if e.manifest.id != id { continue }
+        let d = s.decision(id)
+        if !e.manifest.approved(d) { s.go("consent:$id", "", now_ns); return }
+        d.enabled = !d.enabled
+        let on = d.enabled
+        s.set_decision(d)
+        save_settings(s)
+        s.register()
+        s.say(if on { "Enabled" } else { "Disabled" }, false, now_ns)
+        s.refresh(true, now_ns)
+        return
+    }
+}
+
+priv fn start_extension(mut s: State, ext: str, command: str, now_s: i64, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    for e in s.extensions {
+        if e.manifest.id != ext { continue }
+        let d = s.decision(ext)
+        // Checked again here, so a page left open cannot run what was just disabled.
+        if !d.enabled || !e.manifest.approved(d) { s.say("This extension is disabled", true, now_ns); return }
+        for c in e.manifest.commands {
+            if c.id != command { continue }
+            let args = c.bind(s.query) catch { bloodcast.ext.Missing(name) => { s.say("Type ${name} first", true, now_ns); return } }
+            let source = std.sys.Fs.read_text("${e.dir}/main.lua") catch { _ => { s.say("main.lua is missing", true, now_ns); return } }
+            // Only what the manifest still asks for, even if more was granted before.
+            let granted: Vec<str> = []
+            for p in e.manifest.permissions { if d.granted.contains(p) { granted.push(p.clone()) } }
+            let clip = if granted.contains("clipboard.read") && s.clips.items.len() > 0 { s.clips.items[0].text.clone() } else { "" }
+            s.token += 1
+            s.pending = true
+            s.jobs.push(.Extension { token: s.token, call: bloodcast.ext.Call { source, function: c.function_name(), args, granted, home: s.places.home.clone(), clipboard: clip, now_s } })
+            s.refresh(true, now_ns)
+            return
+        }
+    }
+}
+
+/// Takes the result of a finished job.
+pub fn State.receive(mut s: State, move d: bloodcast.worker.Done, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    match move d {
+        .Apps(apps) => { s.apps = move apps; if s.visible && s.page.is_empty() { s.refresh(true, now_ns) } }
+        .Index(index) => {
+            s.index = move index
+            s.indexing = false
+            s.indexed_ns = now_ns
+            if s.visible { s.refresh(false, now_ns) }
+        }
+        .Processes(reading) => {
+            let r = move reading
+            r.since(s.sys)
+            s.sys = r
+            s.cpu_trace.push(s.sys.cpu)
+            if s.cpu_trace.len() > 60 { let _ = try s.cpu_trace.remove(0) }
+            if s.visible && is_system(s.page) { s.refresh(true, now_ns) }
+        }
+        .Http { token, output } => accept(mut s, token, move output, now_ns)
+        .Extension { token, output } => accept(mut s, token, move output, now_ns)
+        .Opened { ok, what } => if !ok { s.say("Could not open ${one_line(what, 60)}", true, now_ns); s.visible = true }
+        .Autostart { ok, on } => {
+            if ok { s.settings.autostart = on; save_settings(s) } else { s.say("The system refused the change", true, now_ns) }
+            s.refresh(true, now_ns)
+        }
+    }
+}
+
+priv fn accept(mut s: State, token: u64, move output: Output, now_ns: u64) needs { std.sys.Clock, std.sys.Random } {
+    if token != s.token || !s.pending { return }
+    s.pending = false
+    s.answer = output
+    s.answered = "${s.page}\n${s.query}"
+    s.refresh(false, now_ns)
+}
+
+/// Records what another program copied.
+pub fn State.clipped(mut s: State, text: str, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let now_s = std.sys.Clock.wall().ns / 1_000_000_000
+    if !s.clips.add(text, now_s, s.settings.clipboard_limit) { return }
+    save_clips(s)
+    if s.visible && s.page == "clipboard" { s.refresh(true, now_ns) }
+}
+
+/// Marks finished timers. Returns whether any just ended, so the window can come forward.
+pub fn State.ring(mut s: State, now_ns: u64) -> bool needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let rang = false
+    let what = ""
+    for c in mut s.countdowns {
+        if !c.done && now_ns >= c.end_ns { c.done = true; rang = true; what = c.label.clone() }
+    }
+    if rang {
+        if !s.visible { s.show(now_ns) }
+        s.go("timer", "", now_ns)
+        for i in 0..s.rows.len() { if s.rows[i].title == "Time is up" { s.sel = i; break } }
+        s.say(if what.is_empty() { "Time is up" } else { "Time is up: $what" }, false, now_ns)
+        s.toast_until = now_ns + 10_000_000_000
+    }
+    rang
+}
+
+/// Moves the selection, or scrolls text when a page shows only text.
+pub fn State.move_by(mut s: State, by: i64, now_ns: u64) needs { std.sys.Clock, std.sys.Random } {
+    // Up on an empty home query walks back through past searches, like a shell.
+    if s.page.is_empty() && by == -1 && s.sel == 0 && (s.query.is_empty() || !(s.past is .None)) {
+        let i = if s.past is .Some(p) { p + 1 } else { 0 }
+        if i < s.history.queries.len() {
+            s.past = .Some(i)
+            s.query = s.history.queries[i].clone()
+            s.refresh(false, now_ns)
+        }
+        return
+    }
+    if s.page.is_empty() && by == 1 && s.sel == 0 && s.past is .Some(p) {
+        if p > 0 {
+            s.past = .Some(p - 1)
+            s.query = s.history.queries[p - 1].clone()
+            s.refresh(false, now_ns)
+            return
+        }
+        s.past = .None
+    }
+    if s.rows.is_empty() || !s.detail.is_empty() {
+        let lines = s.detail.lines().len().to_i64()
+        s.top = std.num.clamp(s.top.to_i64() + by, 0, std.num.max(lines - 6, 0)).to_u64()
+        return
+    }
+    let n = s.rows.len().to_i64()
+    let at = s.sel.to_i64() + by
+    // One step past an end wraps around; a page jump stops at the end.
+    if by == 1 && at >= n { at = 0 }
+    if by == -1 && at < 0 { at = n - 1 }
+    s.sel = std.num.clamp(at, 0, n - 1).to_u64()
+}

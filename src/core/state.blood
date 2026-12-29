@@ -1,0 +1,614 @@
+/// Everything the palette remembers, and the rules that turn it into rows.
+namespace bloodcast
+
+pub struct Countdown { pub id: u64, pub label: str, pub total: u64, pub end_ns: u64, pub done: bool = false }
+
+pub struct Watch { pub running: bool = false, pub since_ns: u64 = 0, pub before_ns: u64 = 0 }
+
+/// The window, the X connection and what the UI loop is waiting for.
+pub struct Desk {
+    pub link: bloodcast.x11.Link = bloodcast.x11.Link.none()
+    pub host: u64 = 0
+    /// Last seen Windows clipboard sequence number.
+    pub mark: u32 = 0
+    /// Whether the window hints are set, so it may be shown.
+    pub dressed: bool = false
+    /// Jobs sent to workers and not answered yet.
+    pub waiting: u64 = 0
+    pub was_visible: bool = false
+}
+
+pub struct State {
+    pub desk: Desk = Desk {}
+    pub places: bloodcast.paths.Places
+    pub exe: str = ""
+    pub settings: bloodcast.store.Settings = bloodcast.store.Settings {}
+    pub history: bloodcast.store.History = bloodcast.store.History {}
+    pub clips: bloodcast.store.Clips = bloodcast.store.Clips {}
+    pub notes: bloodcast.store.Notes = bloodcast.store.Notes {}
+
+    pub visible: bool = false
+    /// Counts openings, so animations restart.
+    pub shows: u64 = 0
+    pub focused: bool = false
+    pub x: f32 = 320.0
+    pub y: f32 = 160.0
+
+    /// Command id of the open page; empty on the home list.
+    pub page: str = ""
+    pub query: str = ""
+    /// Home query to restore when a page closes.
+    pub home_query: str = ""
+    pub rows: Vec<Row> = []
+    pub detail: str = ""
+    pub hint: str = ""
+    pub sel: u64 = 0
+    /// First row, or first line of `detail`, on screen.
+    pub top: u64 = 0
+    /// Position while walking past searches with Up on an empty query.
+    pub past: Option<u64> = .None
+    pub toast: str = ""
+    pub toast_bad: bool = false
+    pub toast_until: u64 = 0
+
+    pub commands: Vec<Command> = []
+    pub apps: Vec<bloodcast.apps.App> = []
+    pub index: bloodcast.files.Index = bloodcast.files.Index.empty()
+    pub indexed_ns: u64 = 0
+    pub indexing: bool = false
+    pub extensions: Vec<bloodcast.ext.Extension> = []
+    pub matcher: fuzzy.Matcher = fuzzy.Matcher.new(.Smart)
+
+    pub sys: bloodcast.sysinfo.Reading = bloodcast.sysinfo.Reading {}
+    pub cpu_trace: Vec<f32> = []
+    pub countdowns: Vec<Countdown> = []
+    pub next_id: u64 = 1
+    pub watch: Watch = Watch {}
+
+    /// Identifies the latest slow request; an answer to an older one is dropped.
+    pub token: u64 = 0
+    pub pending: bool = false
+    pub answer: Output = Output {}
+    pub answered: str = ""
+
+    pub shortcut_ok: bool = true
+    pub search_ns: u64 = 0
+
+    /// Requests for the main loop, drained after every message.
+    pub jobs: Vec<bloodcast.worker.Job> = []
+    pub copy_out: Option<str> = .None
+    pub rebind: bool = false
+    pub quit: bool = false
+}
+
+pub fn State.is_live(s: State) -> bool {
+    for c in s.commands { if c.id == s.page { return c.live } }
+    false
+}
+
+pub fn State.command(s: State, id: str) -> Option<u64> {
+    for i in 0..s.commands.len() { if s.commands[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn State.placeholder(s: State) -> str {
+    if s.page.is_empty() { return "Search apps and commands…" }
+    if s.command(s.page) is .Some(i) { s.commands[i].ask.clone() } else { "Type to filter…" }
+}
+
+pub fn State.say(mut s: State, text: str, bad: bool, now_ns: u64) {
+    s.toast = text.clone()
+    s.toast_bad = bad
+    s.toast_until = now_ns + 2_600_000_000
+}
+
+pub fn State.decision(s: State, id: str) -> bloodcast.store.Decision {
+    for d in s.settings.extensions { if d.id == id { return d.clone() } }
+    bloodcast.store.Decision { id: id.clone() }
+}
+
+pub fn State.set_decision(mut s: State, move d: bloodcast.store.Decision) {
+    for x in mut s.settings.extensions {
+        if x.id == d.id { x = d.clone(); return }
+    }
+    s.settings.extensions.push(d)
+}
+
+/// Rebuilds the command list from the built-in table and every enabled, approved extension.
+pub fn State.register(mut s: State) {
+    let all = builtins()
+    for e in s.extensions {
+        if !e.problem.is_empty() { continue }
+        let d = s.decision(e.manifest.id)
+        if !d.enabled || !e.manifest.approved(d) { continue }
+        for c in e.manifest.commands {
+            let usage = c.usage()
+            all.push(Command {
+                id: "ext:${e.manifest.id}/${c.id}"
+                title: c.title.clone()
+                group: .Extensions
+                icon: .Puzzle
+                tint: .Purple
+                words: "${c.keywords} ${e.manifest.title}"
+                ask: if usage.is_empty() { "Press Enter to run" } else { usage }
+            })
+        }
+    }
+    s.commands = all
+}
+
+/// Splits `ext:<extension>/<command>`.
+pub fn split_ext(id: str) -> Option<(str, str)> {
+    if !id.starts_with("ext:") { return .None }
+    let slash = id.find("/") catch { _ => return .None }
+    .Some((id[4..slash].clone(), id[slash + 1..id.len()].clone()))
+}
+
+priv fn hits_in(mut m: fuzzy.Matcher, q: str, title: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for w in q.split(" ") {
+        if w.is_empty() { continue }
+        if m.match_indices(w, title) is .Some(h) { for p in h.positions { if !out.contains(p) { out.push(p) } } }
+    }
+    out.sort()
+    out
+}
+
+/// Scores every word of `q` against the title first and the extra words second.
+priv fn score(mut m: fuzzy.Matcher, q: str, title: str, words: str) -> Option<i64> {
+    let total: i64 = 0
+    for w in q.split(" ") {
+        if w.is_empty() { continue }
+        if m.score_only(w, title) is .Some(x) { total += x * 2 } else if m.score_only(w, words) is .Some(x) { total += x / 2 } else { return .None }
+    }
+    if std.text.lower(title).starts_with(std.text.lower(q)) { total += 60 }
+    .Some(total)
+}
+
+priv fn command_row(c: Command, section: str) -> Row {
+    Row { id: c.id.clone(), icon: c.icon, tint: c.tint, title: c.title.clone(), sub: if section == c.group.label() { "" } else { c.group.label() }, tag: "Command", section: section.clone(), verb: "Open Command", act: .Open { id: c.id.clone(), query: "" } }
+}
+
+priv fn app_row(a: bloodcast.apps.App, section: str) -> Row {
+    Row { id: "app:${a.id}", icon: .App, tint: .Gray, title: a.name.clone(), sub: a.sub.clone(), tag: "Application", section: section.clone(), verb: "Open Application", act: .Launch(a.id.clone()) }
+}
+
+priv fn alias_of(s: State, id: str) -> str {
+    for a in s.settings.aliases { if a.command == id { return a.alias.clone() } }
+    ""
+}
+
+@derive(Copy)
+priv struct Ranked { command: bool, at: u64, score: i64 }
+
+priv fn home(mut s: State, now: std.time.Timestamp) -> Output {
+    let now_s = now.ns / 1_000_000_000
+    let q = s.query.trim()
+    let out = Output {}
+    if q.is_empty() {
+        for id in s.history.recent(5) {
+            if s.command(id) is .Some(i) {
+                if !s.settings.disabled.contains(id) { out.rows.push(command_row(s.commands[i], "Recently Used")) }
+            } else if id.starts_with("app:") {
+                for a in s.apps { if id == "app:${a.id}" { out.rows.push(app_row(a, "Recently Used")); break } }
+            }
+        }
+        for c in s.commands { if !s.settings.disabled.contains(c.id) { out.rows.push(command_row(c, c.group.label())) } }
+        for a in s.apps { out.rows.push(app_row(a, "Applications")) }
+        return out
+    }
+    if (try bloodcast.calc.eval(q)).ok() is .Some(a) && a.worked {
+        out.rows.push(Row { id: "calculator", icon: .Calc, tint: .Orange, title: bloodcast.calc.pretty(a.x), sub: "$q =", tag: "Calculator", section: "Answer", verb: "Copy Answer", act: .Copy(bloodcast.calc.plain(a.x)) })
+    }
+    if bloodcast.units.inline(q) is .Some(r) { r.section = "Answer"; r.tag = "Convert Units"; out.rows.push(r) }
+    if q.starts_with("#") && bloodcast.color.parse(q) is .Some(_) {
+        for r in bloodcast.color.run(q).rows { let c = Row { section: "Answer", tag: "Color", icon: r.icon, tint: r.tint, swatch: r.swatch, title: r.title.clone(), sub: r.sub.clone(), verb: "Copy", act: r.act.clone() }; out.rows.push(c) }
+    }
+    let found: Vec<Ranked> = []
+    for i in 0..s.commands.len() {
+        if s.settings.disabled.contains(s.commands[i].id) { continue }
+        let alias = alias_of(s, s.commands[i].id)
+        let exact = !alias.is_empty() && std.text.lower(q) == std.text.lower(alias)
+        let base = if exact { Option<i64>.Some(1000) } else { score(mut s.matcher, q, s.commands[i].title, "${s.commands[i].words} ${s.commands[i].id}") }
+        if base is .Some(x) { found.push(Ranked { command: true, at: i, score: x + s.history.boost(s.commands[i].id, now_s) }) }
+    }
+    for i in 0..s.apps.len() {
+        if score(mut s.matcher, q, s.apps[i].name, "${s.apps[i].sub} ${s.apps[i].words}") is .Some(x) {
+            found.push(Ranked { command: false, at: i, score: x + s.history.boost("app:${s.apps[i].id}", now_s) })
+        }
+    }
+    found.sort_by { a, b => if a.score == b.score { a.at.cmp(b.at) } else { b.score.cmp(a.score) } }
+    for f in found {
+        // Letters scattered across a title are noise once something matches well.
+        if out.rows.len() >= 60 || (out.rows.len() > 0 && f.score * 5 < found[0].score * 2) { break }
+        let r = if f.command { command_row(s.commands[f.at], "Results") } else { app_row(s.apps[f.at], "Results") }
+        r.hits = hits_in(mut s.matcher, q, r.title)
+        out.rows.push(move r)
+    }
+    out.rows.push(Row { id: "files", icon: .File, tint: .Blue, title: "Search files for “${one_line(q, 60)}”", sub: "Files", section: "Use “${one_line(q, 30)}” with", verb: "Search Files", act: .Open { id: "files", query: q.clone() } })
+    out.rows.push(Row { id: "notes", icon: .Note, tint: .Yellow, title: "Save “${one_line(q, 60)}” as a note", sub: "Productivity", section: "Use “${one_line(q, 30)}” with", verb: "Save Note", act: .NoteAdd(q.clone()) })
+    out
+}
+
+/// Keeps rows whose title or subtitle match, best first, with highlights.
+priv fn filter(mut s: State, move rows: Vec<Row>) -> Vec<Row> {
+    let q = s.query.trim()
+    if q.is_empty() { return rows }
+    let scored: Vec<(u64, i64)> = []
+    for i in 0..rows.len() { if score(mut s.matcher, q, rows[i].title, rows[i].sub) is .Some(x) { scored.push((i, x)) } }
+    scored.sort_by { a, b => if a.1 == b.1 { a.0.cmp(b.0) } else { b.1.cmp(a.1) } }
+    let out: Vec<Row> = []
+    for p in scored {
+        let r = std.mem.replace(mut rows[p.0], Row {})
+        r.hits = hits_in(mut s.matcher, q, r.title)
+        out.push(move r)
+    }
+    out
+}
+
+priv fn percent(x: f64) -> str { if x < 0.0005 { return "0 %" }
+    "${std.text.fmt_f64_fixed(x * 100.0, if x < 0.0995 { 1 } else { 0 })} %" }
+
+priv fn share(part: u64, all: u64) -> f64 { if all == 0 { 0.0 } else { part.to_f64() / all.to_f64() } }
+
+priv fn stat(icon: Icon, tint: Tint, title: str, sub: str, tag: str, meter: f64) -> Row {
+    Row { icon, tint, title: title.clone(), sub: sub.clone(), tag: tag.clone(), meter: meter.to_f32(), verb: "Copy", act: .Copy(if title.is_empty() { tag.clone() } else { "$title: ${if tag.is_empty() { sub } else { tag }}" }) }
+}
+
+priv fn system(mut s: State, now: std.time.Timestamp, offset: i64) -> Output {
+    let out = Output {}
+    let r = s.sys
+    match s.page {
+        "cpu" => {
+            out.rows.push(stat(.Cpu, .Blue, "Processor", "${r.cores} logical cores", percent(r.cpu.to_f64()), r.cpu.to_f64()))
+            let top = busiest(r, 6)
+            for i in top {
+                let p = r.procs[i]
+                let row = stat(.Process, .Gray, p.name, "PID ${p.pid}", percent(p.cpu.to_f64()), p.cpu.to_f64())
+                row.section = "Busiest Processes"
+                out.rows.push(move row)
+            }
+        }
+        "memory" => {
+            out.rows.push(stat(.Memory, .Purple, "Memory", "${human_bytes(r.mem_used)} of ${human_bytes(r.mem_total)} in use", percent(share(r.mem_used, r.mem_total)), share(r.mem_used, r.mem_total)))
+            if r.swap_total > 0 { out.rows.push(stat(.Disk, .Gray, if std.os.target() is .Windows { "Commit Charge" } else { "Swap" }, "${human_bytes(r.swap_used)} of ${human_bytes(r.swap_total)}", percent(share(r.swap_used, r.swap_total)), share(r.swap_used, r.swap_total))) }
+            let order = by_memory(r)
+            for i in 0..std.num.min(order.len(), 5) {
+                let p = r.procs[order[i]]
+                let row = stat(.Process, .Gray, p.name, "PID ${p.pid}", human_bytes(p.rss), share(p.rss, r.mem_total))
+                row.section = "Largest Processes"
+                out.rows.push(move row)
+            }
+        }
+        "disk" => {
+            for d in r.disks { out.rows.push(stat(.Disk, .Orange, d.mount, "${human_bytes(d.total - d.used)} free of ${human_bytes(d.total)}", percent(share(d.used, d.total)), share(d.used, d.total))) }
+            out.rows = filter(mut s, move out.rows)
+        }
+        "network" => {
+            for n in r.nets {
+                if n.addr.is_empty() && n.rx == 0 && n.tx == 0 { continue }
+                let addr = if n.addr.is_empty() { "No IPv4 address" } else { n.addr.clone() }
+                let row = Row { icon: .Network, tint: .Teal, title: n.name.clone(), sub: addr.clone(), tag: "↓ ${human_bytes(n.rx_rate.to_u64())}/s   ↑ ${human_bytes(n.tx_rate.to_u64())}/s", verb: "Copy Address", act: .Copy(n.addr.clone()) }
+                out.rows.push(move row)
+                out.rows.push(Row { icon: .Network, tint: .Gray, title: "${human_bytes(n.rx)} received", sub: "${human_bytes(n.tx)} sent since the system started", tag: n.name.clone(), verb: "Copy", act: .Copy("${n.rx} / ${n.tx}") })
+            }
+            out.rows = filter(mut s, move out.rows)
+        }
+        "uptime" => {
+            let boot = std.time.Timestamp { ns: now.ns - r.uptime.to_i64() * 1_000_000_000 }
+            out.rows.push(value_row(.Clock, .Green, "Running for", human_uptime(r.uptime)))
+            out.rows.push(value_row(.Calendar, .Gray, "Started", std.time.format_civil(std.time.at_offset(boot, offset), "%A %d %B, %H:%M")))
+        }
+        _ => {
+            let order = by_cpu(r)
+            let rows: Vec<Row> = []
+            for i in order {
+                let p = r.procs[i]
+                rows.push(Row { id: "${p.pid}", icon: .Process, tint: if p.cpu > 0.2 { .Red } else { .Gray }, title: p.name.clone(), sub: "PID ${p.pid}", tag: "${percent(p.cpu.to_f64())}   ${human_bytes(p.rss)}", verb: "Copy PID", act: .Copy("${p.pid}") })
+            }
+            out.rows = filter(mut s, move rows)
+            out.rows.truncate(200)
+        }
+    }
+    if out.rows.is_empty() { out.hint = if s.sys.at_ns == 0 { "Reading…" } else { "Nothing matches" } }
+    out
+}
+
+priv fn by_cpu(r: bloodcast.sysinfo.Reading) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for i in 0..r.procs.len() { o.push(i) }
+    o.sort_by { a, b => if r.procs[a].cpu == r.procs[b].cpu { r.procs[b].rss.cmp(r.procs[a].rss) } else if r.procs[a].cpu > r.procs[b].cpu { .Less } else { .Greater } }
+    o
+}
+
+priv fn by_memory(r: bloodcast.sysinfo.Reading) -> Vec<u64> {
+    let o: Vec<u64> = []
+    for i in 0..r.procs.len() { o.push(i) }
+    o.sort_by { a, b => r.procs[b].rss.cmp(r.procs[a].rss) }
+    o
+}
+
+priv fn busiest(r: bloodcast.sysinfo.Reading, n: u64) -> Vec<u64> {
+    let o = by_cpu(r)
+    o.truncate(n)
+    o
+}
+
+priv fn clipboard(mut s: State, now: std.time.Timestamp) -> Output {
+    let now_s = now.ns / 1_000_000_000
+    let q = std.text.lower(s.query.trim())
+    let out = Output {}
+    for pinned in [true, false] {
+        for c in s.clips.items {
+            if c.pinned != pinned { continue }
+            if !q.is_empty() && !std.text.lower(c.text).contains(q) { continue }
+            let kind = bloodcast.store.kind_of(c.text)
+            let (icon, tint): (Icon, Tint) = match kind { .Text => (.Text, .Blue), .Path => (.File, .Orange), .Link => (.Link, .Teal), .Color => (.Palette, .Pink) }
+            let r = Row { id: "${c.id}", icon, tint, title: one_line(c.text, 140), sub: bloodcast.dates.relative(c.at - now_s), section: if pinned { "Pinned" } else { "History" }, tag: if c.text.len() > 140 { "${c.text.len()} bytes" } else { "" }, verb: "Copy", act: .ClipCopy(c.id), pin: .ClipPin(c.id), drop: .ClipDelete(c.id) }
+            if !q.is_empty() {
+                let at = std.text.lower(r.title).find(q) ?? std.u64.MAX
+                if at != std.u64.MAX && at + q.len() <= r.title.len() { for i in at..at + q.len() { r.hits.push(i) } }
+            }
+            if kind is .Color && bloodcast.color.parse(c.text) is .Some(rgb) { r.swatch = .Some(rgb.packed()) }
+            if kind is .Path || kind is .Link { r.alt_verb = "Open"; r.alt = .OpenPath(c.text.trim()) }
+            out.rows.push(move r)
+        }
+    }
+    if out.rows.is_empty() { out.hint = if s.clips.items.is_empty() { "Nothing copied yet. Text you copy appears here." } else { "No entry contains that" } }
+    out
+}
+
+priv fn notes(s: State, now: std.time.Timestamp) -> Output {
+    let now_s = now.ns / 1_000_000_000
+    let q = s.query.trim()
+    let out = Output {}
+    if !q.is_empty() { out.rows.push(Row { icon: .Note, tint: .Yellow, title: "Save “${one_line(q, 90)}”", sub: "New note", verb: "Save Note", act: .NoteAdd(q.clone()) }) }
+    for n in s.notes.items {
+        if !q.is_empty() && !std.text.lower(n.text).contains(std.text.lower(q)) { continue }
+        out.rows.push(Row { id: "${n.id}", icon: .Note, tint: .Yellow, title: one_line(n.text, 200), sub: bloodcast.dates.relative(n.at - now_s), section: "Notes", verb: "Copy Note", act: .Copy(n.text.clone()), drop: .NoteDelete(n.id) })
+    }
+    if out.rows.is_empty() { out.hint = "Type a note and press Enter to save it" }
+    out
+}
+
+/// `10m tea` is ten minutes labelled `tea`.
+pub fn parse_timer(q: str) -> Option<(u64, str)> {
+    let words: Vec<str> = []
+    for w in q.trim().split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    let best: Option<(u64, str)> = .None
+    let head = ""
+    for i in 0..words.len() {
+        if i > 0 { head.push(" ") }
+        head.push(words[i])
+        if bloodcast.dates.duration(head) is .Some(d) {
+            let rest = ""
+            for j in i + 1..words.len() { if !rest.is_empty() { rest.push(" ") }; rest.push(words[j]) }
+            if d > 0 && d <= 86400 * 30 { best = .Some((d, rest)) }
+        }
+    }
+    best
+}
+
+priv fn timers(s: State, now_ns: u64) -> Output {
+    let out = Output {}
+    if parse_timer(s.query) is .Some(t) {
+        out.rows.push(Row { icon: .Timer, tint: .Green, title: "Start ${clock_text(t.0)}", sub: if t.1.is_empty() { "Timer" } else { t.1.clone() }, verb: "Start Timer", act: .TimerStart { seconds: t.0, label: t.1.clone() } })
+    } else if s.query.trim().is_empty() {
+        for m in [5u64, 10, 25, 60] {
+            out.rows.push(Row { icon: .Timer, tint: .Green, title: "$m minutes", sub: "Start now, or type your own", section: "Quick Start", verb: "Start Timer", act: .TimerStart { seconds: m * 60, label: "" } })
+        }
+    }
+    for c in s.countdowns {
+        let left: u64 = if c.end_ns > now_ns { (c.end_ns - now_ns + 999_999_999) / 1_000_000_000 } else { 0 }
+        let r = Row { icon: .Timer, tint: if c.done { .Red } else { .Orange }, title: if c.done { "Time is up" } else { clock_text(left) }, sub: if c.label.is_empty() { "Timer for ${clock_text(c.total)}" } else { c.label.clone() }, section: "Running", meter: if c.done { 1.0 } else { 1.0 - share(left, c.total).to_f32() }, verb: if c.done { "Dismiss" } else { "Cancel Timer" }, act: .TimerCancel(c.id) }
+        out.rows.push(move r)
+    }
+    if out.rows.is_empty() { out.hint = "Try 10m tea, 1h30m or 45s" }
+    out
+}
+
+pub fn Watch.elapsed(w: Watch, now_ns: u64) -> u64 { w.before_ns + if w.running && now_ns > w.since_ns { now_ns - w.since_ns } else { 0 } }
+
+priv fn stopwatch(s: State, now_ns: u64) -> Output {
+    let e = s.watch.elapsed(now_ns) / 1_000_000_000
+    let out = Output {}
+    out.rows.push(Row { icon: .Clock, tint: if s.watch.running { .Green } else { .Teal }, title: clock_text(e), sub: if s.watch.running { "Running" } else if e == 0 { "Ready" } else { "Stopped" }, verb: if s.watch.running { "Stop" } else { "Start" }, act: .WatchToggle, alt_verb: "Reset", alt: .WatchReset })
+    out
+}
+
+priv fn files(mut s: State, mode: bloodcast.files.Mode) -> Output {
+    let out = Output {}
+    let q = s.query.trim()
+    if s.index.len() == 0 { return Output.hint_only(if s.indexing { "Reading your home folder…" } else { "No files found" }) }
+    if q.is_empty() { return Output.hint_only("${bloodcast.calc.pretty(s.index.len().to_f64())} files and folders are ready to search") }
+    let hits = s.index.search(mut s.matcher, q, mode, 60)
+    for h in hits {
+        let rel = s.index.path(h.index)
+        let cut = std.text.rfind(rel, "/") ?? std.u64.MAX
+        let name: str = if cut == std.u64.MAX { rel.clone() } else { rel[cut + 1..rel.len()].clone() }
+        let folder: str = if cut == std.u64.MAX { "" } else { rel[0..cut].clone() }
+        let full = "${s.index.root}/$rel"
+        let parent = if folder.is_empty() { s.index.root.clone() } else { "${s.index.root}/$folder" }
+        let dir = mode is .Folders
+        let r = Row { id: full.clone(), icon: if dir { .Folder } else { .File }, tint: if dir { .Blue } else { .Gray }, title: name.clone(), sub: "~/$folder", verb: if dir { "Open Folder" } else { "Open File" }, act: .OpenPath(full.clone()), alt_verb: if dir { "Copy Path" } else { "Open Folder" }, alt: if dir { .Copy(full.clone()) } else { .OpenPath(parent) }, pin: .Copy(full) }
+        r.hits = hits_in(mut s.matcher, if mode is .Extension { tail_words(q) } else { q.clone() }, name)
+        out.rows.push(move r)
+    }
+    if out.rows.is_empty() { out.hint = "Nothing matches in your home folder" }
+    out
+}
+
+priv fn tail_words(q: str) -> str {
+    let i = q.find(" ") ?? q.len()
+    q[i..q.len()].clone()
+}
+
+priv fn manage(mut s: State) -> Output {
+    let rows: Vec<Row> = []
+    for e in s.extensions {
+        let m = e.manifest
+        let d = s.decision(m.id)
+        let ok = m.approved(d)
+        let on = d.enabled && ok
+        let r = Row { id: m.id.clone(), icon: .Puzzle, tint: if !e.problem.is_empty() { .Red } else if on { .Purple } else { .Gray }, title: m.title.clone(), sub: m.description.clone(), tag: if on { "Enabled" } else { "Disabled" }, verb: if on { "Disable" } else if ok { "Enable" } else { "Review Permissions" }, act: .ExtToggle(m.id.clone()), alt_verb: "Open Folder", alt: .OpenPath(e.dir.clone()) }
+        if !e.problem.is_empty() { r.sub = e.problem.clone(); r.tag = "Invalid"; r.verb = "Open Folder"; r.act = .OpenPath(e.dir.clone()) }
+        rows.push(move r)
+    }
+    let out = Output { rows: filter(mut s, move rows) }
+    if s.query.trim().is_empty() {
+        out.rows.push(Row { icon: .Folder, tint: .Blue, title: "Open Extensions Folder", sub: "Add a folder with manifest.json and main.lua", section: "More", verb: "Open Folder", act: .OpenPath("${s.places.data}/extensions") })
+        out.rows.push(Row { icon: .Power, tint: .Green, title: "Reload Extensions", sub: "Read manifests again", section: "More", verb: "Reload", act: .ExtReload })
+    }
+    out
+}
+
+/// The page that asks before an extension gets anything.
+priv fn consent(s: State, id: str) -> Output {
+    for e in s.extensions {
+        if e.manifest.id != id { continue }
+        let out = Output {}
+        out.rows.push(Row { icon: .Check, tint: .Green, title: "Allow and Enable ${e.manifest.title}", sub: "By ${if e.manifest.author.is_empty() { "an unknown author" } else { e.manifest.author.clone() }}, version ${e.manifest.version}", section: "Your decision", verb: "Allow", act: .ExtGrant(id.clone()) })
+        out.rows.push(Row { icon: .Shield, tint: .Red, title: "Do Not Allow", sub: "Go back without changing anything", section: "Your decision", verb: "Go Back", act: .Open { id: "extensions", query: "" } })
+        for p in e.manifest.permissions { out.rows.push(Row { icon: .Shield, tint: .Orange, title: bloodcast.ext.explain(p), sub: p.clone(), section: "It asks to" , verb: "Copy", act: .Copy(p.clone()) }) }
+        return out
+    }
+    Output.hint_only("That extension is not installed")
+}
+
+priv fn preferences(mut s: State) -> Output {
+    let rows: Vec<Row> = []
+    for c in s.commands {
+        let off = s.settings.disabled.contains(c.id)
+        let alias = alias_of(s, c.id)
+        rows.push(Row { id: c.id.clone(), icon: c.icon, tint: if off { .Gray } else { c.tint }, title: c.title.clone(), sub: if alias.is_empty() { c.group.label() } else { "${c.group.label()}, alias $alias" }, tag: if off { "Hidden" } else { "Shown" }, verb: if off { "Show Command" } else { "Hide Command" }, act: .CommandToggle(c.id.clone()) })
+    }
+    Output { rows: filter(mut s, move rows) }
+}
+
+priv fn on_off(b: bool) -> str { if b { "On" } else { "Off" } }
+
+priv fn settings(mut s: State) -> Output {
+    let q = s.query.trim()
+    let out = Output {}
+    if bloodcast.shortcut.parse(q) is .Some(_) {
+        out.rows.push(Row { icon: .Key, tint: .Green, title: "Use ${bloodcast.shortcut.pretty(q)}", sub: "Opens Bloodcast from anywhere", verb: "Set Shortcut", act: .SetShortcut(q.clone()) })
+        return out
+    }
+    let g = s.settings
+    let rows: Vec<Row> = [
+        Row { icon: .Palette, tint: .Pink, title: "Theme", sub: "Dark, Light or Blood", tag: bloodcast.shortcut.pretty(g.theme), verb: "Next Theme", act: .SetTheme }
+        Row { icon: .Key, tint: .Blue, title: "Global Shortcut", sub: if s.shortcut_ok { "Type a new one here, such as ctrl+shift+space" } else { "Another program holds this one. Type a different one" }, tag: bloodcast.shortcut.pretty(g.shortcut), verb: "Change", act: .None }
+        Row { icon: .Clipboard, tint: .Orange, title: "Clipboard History Limit", sub: "Pinned entries never expire", tag: "${g.clipboard_limit} entries", verb: "Change Limit", act: .SetClipLimit }
+        Row { icon: .Power, tint: .Green, title: "Start With the System", sub: "Runs in the background after you sign in", tag: on_off(g.autostart), verb: "Change", act: .SetAutostart }
+        Row { icon: .Search, tint: .Gray, title: "Hide When Clicking Away", sub: "Closes the window when it loses focus", tag: on_off(g.hide_on_blur), verb: "Change", act: .SetHideOnBlur }
+        Row { icon: .Puzzle, tint: .Purple, title: "Extensions", sub: "Enable, disable and review permissions", tag: "${s.extensions.len()} installed", verb: "Open", act: .Open { id: "extensions", query: "" } }
+        Row { icon: .Star, tint: .Yellow, title: "Command Preferences", sub: "Hide commands you do not use", tag: "${s.settings.disabled.len()} hidden", verb: "Open", act: .Open { id: "commands", query: "" } }
+        Row { icon: .File, tint: .Gray, title: "Open Settings File", sub: "${s.places.config}/settings.json", verb: "Open", act: .OpenPath("${s.places.config}/settings.json") }
+        Row { icon: .Clipboard, tint: .Red, title: "Clear Clipboard History", sub: "Keeps pinned entries", verb: "Clear", act: .ClipClear }
+        Row { icon: .Search, tint: .Red, title: "Clear Search and Command History", sub: "Resets suggestions", verb: "Clear", act: .HistoryClear }
+        Row { icon: .Power, tint: .Red, title: "Quit Bloodcast", sub: "Stops the shortcut and clipboard history", verb: "Quit", act: .Quit }
+    ]
+    out.rows = filter(mut s, move rows)
+    if out.rows.is_empty() { out.hint = "No setting matches. A shortcut needs Ctrl, Alt or Super, such as alt+k" }
+    out
+}
+
+priv fn slow(s: State, verb: str, act: Action, idle: str) -> Output {
+    let out = Output {}
+    if s.pending { return Output.hint_only("Working…") }
+    if !s.answered.is_empty() && s.answered == "${s.page}\n${s.query}" {
+        for r in s.answer.rows { out.rows.push(copy_row(r)) }
+        out.detail = s.answer.detail.clone()
+        out.hint = s.answer.hint.clone()
+        return out
+    }
+    out.rows.push(Row { icon: if s.page == "http" { .Globe } else { .Puzzle }, tint: if s.page == "http" { .Green } else { .Purple }, title: if s.query.trim().is_empty() { idle.clone() } else { one_line(s.query, 200) }, sub: "Press Enter to run", verb: verb.clone(), act: act.clone() })
+    out
+}
+
+pub fn copy_row(r: Row) -> Row {
+    Row { id: r.id.clone(), icon: r.icon, tint: r.tint, title: r.title.clone(), sub: r.sub.clone(), tag: r.tag.clone(), hits: r.hits.clone(), section: r.section.clone(), meter: r.meter, swatch: r.swatch, verb: r.verb.clone(), act: r.act.clone(), alt_verb: r.alt_verb.clone(), alt: r.alt.clone(), pin: r.pin.clone(), drop: r.drop.clone() }
+}
+
+/// Text to use when a tool opens with nothing typed: the newest clipboard entry, if it fits.
+priv fn borrowed(s: State, fits: |str| -> bool) -> str {
+    if s.clips.items.len() > 0 && fits(s.clips.items[0].text) { s.clips.items[0].text.clone() } else { "" }
+}
+
+priv fn calculator(s: State) -> Output {
+    let q = s.query.trim()
+    if q.is_empty() { return Output.hint_only("Try 15% of 240, sqrt(2) * 10, 0xff + 1 or 200 + 10%") }
+    let a = bloodcast.calc.eval(q) catch { _ => return Output.hint_only("Keep typing…") }
+    let out = Output {}
+    out.rows.push(Row { icon: .Calc, tint: .Orange, title: bloodcast.calc.pretty(a.x), sub: "$q =", verb: "Copy Answer", act: .Copy(bloodcast.calc.plain(a.x)) })
+    if a.x >= 0.0 && a.x < 4_503_599_627_370_496.0 && std.f64.floor(a.x) == a.x {
+        let n = a.x.to_u64()
+        out.rows.push(value_row(.Binary, .Gray, "Hexadecimal", "0x${std.text.ascii_lower_str(std.text.fmt_hex_u64_upper(n, 1))}"))
+        let bits = ""
+        let started = false
+        for i in 0..53u64 {
+            let b = (n >> (52 - i)) & 1
+            if b == 1 { started = true }
+            if started { bits.push(if b == 1 { "1" } else { "0" }) }
+        }
+        if n < 65536 { out.rows.push(value_row(.Binary, .Gray, "Binary", if bits.is_empty() { "0b0" } else { "0b$bits" })) }
+    }
+    out
+}
+
+/// Computes what the open page shows for the current query.
+pub fn State.compute(mut s: State, now_ns: u64) -> Output needs { std.sys.Clock, std.sys.Random } {
+    let now = std.sys.Clock.wall()
+    let offset = std.sys.Clock.zone_offset(now) ?? 0
+    if s.page.is_empty() { return home(mut s, now) }
+    let q = s.query.clone()
+    match s.page {
+        "cpu" | "memory" | "disk" | "processes" | "network" | "uptime" => system(mut s, now, offset)
+        "calculator" => calculator(s)
+        "clipboard" => clipboard(mut s, now)
+        "dates" => bloodcast.dates.run(q, now, offset)
+        "units" => bloodcast.units.run(q)
+        "notes" => notes(s, now)
+        "timer" => timers(s, now_ns)
+        "stopwatch" => stopwatch(s, now_ns)
+        "files" => files(mut s, .Files)
+        "folders" => files(mut s, .Folders)
+        "extension" => files(mut s, .Extension)
+        "json" => bloodcast.codec.json(if q.is_empty() { borrowed(s, { t => bloodcast.codec.looks_like_json(t) }) } else { q })
+        "base64" => bloodcast.codec.base64(q)
+        "uuid" => bloodcast.codec.uuid(q)
+        "hash" => bloodcast.codec.hash(q)
+        "jwt" => bloodcast.codec.jwt(if q.is_empty() { borrowed(s, { t => t.starts_with("eyJ") && t.split(".").len() == 3 }) } else { q }, now.ns / 1_000_000_000)
+        "url" => bloodcast.codec.url(q)
+        "color" => bloodcast.color.run(q)
+        "regex" => bloodcast.pattern.run(q, if s.clips.items.len() > 0 { s.clips.items[0].text.clone() } else { "" })
+        "http" => slow(s, "Send Request", .HttpSend(q), "Type an address, such as GET https://api.github.com/zen")
+        "extensions" => manage(mut s)
+        "commands" => preferences(mut s)
+        "searches" => {
+            let rows: Vec<Row> = []
+            for h in s.history.queries { rows.push(Row { icon: .Search, tint: .Gray, title: h.clone(), sub: "Search again", verb: "Search Again", act: .HistoryUse(h.clone()) }) }
+            let out = Output { rows: filter(mut s, move rows) }
+            if out.rows.is_empty() { out.hint = "No past searches" }
+            out
+        }
+        "settings" => settings(mut s)
+        _ => {
+            if s.page.starts_with("consent:") { return consent(s, s.page[8..s.page.len()].clone()) }
+            if split_ext(s.page) is .Some(p) { return slow(s, "Run", .ExtRun { ext: p.0.clone(), command: p.1.clone() }, "Ready") }
+            Output.hint_only("This command is gone")
+        }
+    }
+}
+
+/// Recomputes the rows, keeping the selection where it was when `keep` is set.
+pub fn State.refresh(mut s: State, keep: bool, now_ns: u64) needs { std.sys.Clock, std.sys.Random } {
+    let from = std.sys.Clock.now()
+    let out = s.compute(now_ns)
+    s.search_ns = std.sys.Clock.now() - from
+    s.rows = move out.rows
+    s.detail = move out.detail
+    s.hint = move out.hint
+    if !keep { s.sel = 0; s.top = 0 }
+    if s.sel >= s.rows.len() { s.sel = if s.rows.is_empty() { 0 } else { s.rows.len() - 1 } }
+}

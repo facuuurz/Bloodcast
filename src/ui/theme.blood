@@ -1,0 +1,48 @@
+/// Three palettes. Contrast between `text` and `bg` stays above 7:1 in each.
+namespace bloodcast.look
+
+@derive(Copy)
+pub struct Palette {
+    pub light: bool = false
+    pub bg: ui.Color
+    pub edge: ui.Color
+    pub line: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub faint: ui.Color
+    pub pick: ui.Color
+    pub hover: ui.Color
+    pub key: ui.Color
+    pub accent: ui.Color
+    pub bad: ui.Color
+    pub shadow: f32
+}
+
+/// `rgb` at `a` over `bg`, blended in sRGB and made opaque. The renderer blends in linear light,
+/// where the same alpha looks far stronger.
+priv fn on(bg: u32, rgb: u32, a: f32) -> ui.Color { ui.Color.over_srgb(ui.Color.from_rgb(bg, 1.0), ui.Color.from_rgb(rgb, 1.0), a) }
+
+priv fn c(rgb: u32, a: f32) -> ui.Color { ui.Color.from_rgb(rgb, a) }
+
+pub fn palette(name: str) -> Palette {
+    match name {
+        "light" => Palette { light: true, bg: c(0xfbfbfc, 1.0), edge: on(0xfbfbfc, 0x000000, 0.12), line: on(0xfbfbfc, 0x000000, 0.07), text: c(0x1a1a1e, 1.0), muted: c(0x5f5f6b, 1.0), faint: c(0x85858f, 1.0), pick: on(0xfbfbfc, 0x000000, 0.07), hover: on(0xfbfbfc, 0x000000, 0.035), key: on(0xfbfbfc, 0x000000, 0.07), accent: c(0xc81e2b, 1.0), bad: c(0xb91c1c, 1.0), shadow: 0.28 }
+        "blood" => Palette { bg: c(0x170b0d, 1.0), edge: on(0x170b0d, 0xff5a66, 0.20), line: on(0x170b0d, 0xff8a92, 0.10), text: c(0xfbeceD, 1.0), muted: c(0xc39a9e, 1.0), faint: c(0x8f6a6e, 1.0), pick: on(0x170b0d, 0xff4d5a, 0.16), hover: on(0x170b0d, 0xff4d5a, 0.07), key: on(0x170b0d, 0xff8a92, 0.12), accent: c(0xff5a66, 1.0), bad: c(0xffa94d, 1.0), shadow: 0.6 }
+        _ => Palette { bg: c(0x151517, 1.0), edge: on(0x151517, 0xffffff, 0.13), line: on(0x151517, 0xffffff, 0.07), text: c(0xf4f4f6, 1.0), muted: c(0x9d9da8, 1.0), faint: c(0x6e6e78, 1.0), pick: on(0x151517, 0xffffff, 0.095), hover: on(0x151517, 0xffffff, 0.045), key: on(0x151517, 0xffffff, 0.09), accent: c(0xff6470, 1.0), bad: c(0xff8a80, 1.0), shadow: 0.55 }
+    }
+}
+
+/// Top and bottom of the icon tile's gradient.
+pub fn tile(t: bloodcast.Tint) -> u32 {
+    match t {
+        .Red => 0xe5484d
+        .Orange => 0xe8743b
+        .Yellow => 0xc99a1e
+        .Green => 0x35a16b
+        .Teal => 0x1f9aa6
+        .Blue => 0x3e7be0
+        .Purple => 0x8457d9
+        .Pink => 0xd14d94
+        .Gray => 0x5b5b66
+    }
+}

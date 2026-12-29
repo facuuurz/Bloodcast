@@ -2,7 +2,7 @@
 /// Structures cross as byte buffers and are read at their documented 64-bit offsets.
 namespace bloodcast.win
 
-pub extern service Win {
+pub shareable extern service Win {
     @target(os: "windows")
     priv fn system_times(@ptr mut idle: [u64], @ptr mut kernel: [u64], @ptr mut user: [u64]) -> i32 = "GetSystemTimes"
     @target(os: "windows")

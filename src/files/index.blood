@@ -22,6 +22,8 @@ pub enum Mode { Files, Folders, Extension }
 /// Folders that hold generated or cached files nobody searches for by name.
 priv const SKIP: [str; 14] = ["node_modules", "target", "__pycache__", "venv", "site-packages", "AppData", "Library", "$$RECYCLE.BIN", "Cache", "Caches", "obj", "dist-packages", "vendor", "go"]
 
+pub fn Index.empty() -> Index { Index {} }
+
 pub fn Index.len(ix: Index) -> u64 { ix.starts.len() }
 
 pub fn Index.push(mut ix: Index, rel: str, dir: bool) {

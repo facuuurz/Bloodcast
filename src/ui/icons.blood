@@ -1,0 +1,177 @@
+/// Command icons, drawn as strokes on an 18 point grid. No image files, no icon font.
+namespace bloodcast.look
+
+priv fn p(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+priv fn seg(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, st: ui.canvas.StrokeStyle) { c.line(p(x0, y0), p(x1, y1), st) }
+
+/// A closed or open path through `xy` pairs.
+priv fn path(mut c: ui.canvas.Ctx, xy: [f32], closed: bool, st: ui.canvas.StrokeStyle) {
+    let n = xy.len() / 2
+    for i in 1..n { seg(mut c, xy[i * 2 - 2], xy[i * 2 - 1], xy[i * 2], xy[i * 2 + 1], st) }
+    if closed && n > 2 { seg(mut c, xy[n * 2 - 2], xy[n * 2 - 1], xy[0], xy[1], st) }
+}
+
+priv fn circle(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, st: ui.canvas.StrokeStyle) { c.arc(p(x, y), r, 0.0, 6.2831855, st) }
+
+pub fn icon(mut c: ui.canvas.Ctx, i: bloodcast.Icon, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.5, ink }
+    match i {
+        .Cpu => {
+            path(mut c, [5.0, 5.0, 13.0, 5.0, 13.0, 13.0, 5.0, 13.0], true, st)
+            for a in [7.0f32, 11.0] {
+                seg(mut c, a, 2.5, a, 5.0, st)
+                seg(mut c, a, 13.0, a, 15.5, st)
+                seg(mut c, 2.5, a, 5.0, a, st)
+                seg(mut c, 13.0, a, 15.5, a, st)
+            }
+        }
+        .Memory => {
+            path(mut c, [2.5, 5.5, 15.5, 5.5, 15.5, 12.0, 2.5, 12.0], true, st)
+            for a in [5.5f32, 9.0, 12.5] { seg(mut c, a, 7.6, a, 9.9, st) }
+            for a in [4.5f32, 9.0, 13.5] { seg(mut c, a, 12.0, a, 14.0, st) }
+        }
+        .Disk => {
+            path(mut c, [4.5, 3.5, 13.5, 3.5, 15.5, 9.5, 15.5, 14.5, 2.5, 14.5, 2.5, 9.5], true, st)
+            seg(mut c, 2.5, 9.5, 15.5, 9.5, st)
+            seg(mut c, 11.5, 12.0, 13.0, 12.0, st)
+        }
+        .Network => {
+            circle(mut c, 9.0, 4.2, 1.9, st)
+            circle(mut c, 4.2, 13.6, 1.9, st)
+            circle(mut c, 13.8, 13.6, 1.9, st)
+            seg(mut c, 8.1, 6.0, 5.1, 11.8, st)
+            seg(mut c, 9.9, 6.0, 12.9, 11.8, st)
+        }
+        .Clock => {
+            circle(mut c, 9.0, 9.0, 6.4, st)
+            path(mut c, [9.0, 5.2, 9.0, 9.2, 11.6, 10.8], false, st)
+        }
+        .Process => path(mut c, [2.0, 9.5, 5.2, 9.5, 7.2, 4.0, 10.6, 14.2, 12.6, 9.5, 16.0, 9.5], false, st)
+        .Calc => {
+            path(mut c, [4.0, 2.5, 14.0, 2.5, 14.0, 15.5, 4.0, 15.5], true, st)
+            seg(mut c, 6.5, 5.6, 11.5, 5.6, st)
+            for y in [9.0f32, 12.4] { for x in [6.4f32, 9.0, 11.6] { seg(mut c, x - 0.35, y, x + 0.35, y, st) } }
+        }
+        .Clipboard => {
+            path(mut c, [6.0, 4.0, 4.0, 4.0, 4.0, 15.5, 14.0, 15.5, 14.0, 4.0, 12.0, 4.0], false, st)
+            path(mut c, [6.5, 2.5, 11.5, 2.5, 11.5, 5.4, 6.5, 5.4], true, st)
+            seg(mut c, 6.8, 9.0, 11.2, 9.0, st)
+            seg(mut c, 6.8, 12.0, 9.8, 12.0, st)
+        }
+        .Calendar => {
+            path(mut c, [3.0, 4.2, 15.0, 4.2, 15.0, 15.0, 3.0, 15.0], true, st)
+            seg(mut c, 3.0, 7.8, 15.0, 7.8, st)
+            seg(mut c, 6.2, 2.4, 6.2, 5.4, st)
+            seg(mut c, 11.8, 2.4, 11.8, 5.4, st)
+        }
+        .Ruler => {
+            path(mut c, [2.4, 11.6, 11.6, 2.4, 15.6, 6.4, 6.4, 15.6], true, st)
+            seg(mut c, 5.2, 8.8, 7.0, 10.6, st)
+            seg(mut c, 7.6, 6.4, 8.8, 7.6, st)
+            seg(mut c, 10.0, 4.0, 11.8, 5.8, st)
+        }
+        .Note => {
+            path(mut c, [10.6, 15.0, 3.0, 15.0, 3.0, 3.0, 15.0, 3.0, 15.0, 10.6, 10.6, 15.0, 10.6, 10.6, 15.0, 10.6], false, st)
+            seg(mut c, 6.0, 6.6, 12.0, 6.6, st)
+        }
+        .Timer => {
+            circle(mut c, 9.0, 10.2, 5.4, st)
+            seg(mut c, 9.0, 10.2, 11.2, 7.6, st)
+            seg(mut c, 7.2, 2.4, 10.8, 2.4, st)
+        }
+        .File => {
+            path(mut c, [10.4, 2.5, 4.0, 2.5, 4.0, 15.5, 14.0, 15.5, 14.0, 6.1], true, st)
+            path(mut c, [10.4, 2.5, 10.4, 6.1, 14.0, 6.1], false, st)
+        }
+        .Folder => path(mut c, [2.5, 4.0, 7.4, 4.0, 9.0, 6.0, 15.5, 6.0, 15.5, 14.2, 2.5, 14.2], true, st)
+        .Search => {
+            circle(mut c, 7.8, 7.8, 4.8, st)
+            seg(mut c, 11.4, 11.4, 15.2, 15.2, st)
+        }
+        .App => {
+            for x in [3.0f32, 10.0] { for y in [3.0f32, 10.0] { path(mut c, [x, y, x + 5.0, y, x + 5.0, y + 5.0, x, y + 5.0], true, st) } }
+        }
+        .Braces => {
+            path(mut c, [7.0, 3.0, 5.4, 3.0, 5.0, 4.0, 5.0, 7.6, 3.4, 9.0, 5.0, 10.4, 5.0, 14.0, 5.4, 15.0, 7.0, 15.0], false, st)
+            path(mut c, [11.0, 3.0, 12.6, 3.0, 13.0, 4.0, 13.0, 7.6, 14.6, 9.0, 13.0, 10.4, 13.0, 14.0, 12.6, 15.0, 11.0, 15.0], false, st)
+        }
+        .Binary => {
+            path(mut c, [3.4, 4.6, 5.0, 3.4, 5.0, 14.6], false, st)
+            path(mut c, [9.0, 3.4, 13.6, 3.4, 13.6, 14.6, 9.0, 14.6], true, st)
+        }
+        .Key => {
+            circle(mut c, 6.0, 12.0, 3.2, st)
+            seg(mut c, 8.3, 9.7, 14.8, 3.2, st)
+            seg(mut c, 12.6, 5.4, 14.6, 7.4, st)
+        }
+        .Hash => {
+            seg(mut c, 7.2, 2.8, 5.4, 15.2, st)
+            seg(mut c, 12.6, 2.8, 10.8, 15.2, st)
+            seg(mut c, 3.2, 6.6, 15.2, 6.6, st)
+            seg(mut c, 2.8, 11.4, 14.8, 11.4, st)
+        }
+        .Shield => {
+            path(mut c, [9.0, 2.4, 14.6, 4.4, 14.6, 9.0, 12.6, 12.8, 9.0, 15.6, 5.4, 12.8, 3.4, 9.0, 3.4, 4.4], true, st)
+            path(mut c, [6.6, 8.8, 8.4, 10.6, 11.6, 6.8], false, st)
+        }
+        .Link => {
+            c.arc(p(6.2, 11.8), 3.4, 0.9, 5.4, st)
+            c.arc(p(11.8, 6.2), 3.4, 4.0, 8.6, st)
+            seg(mut c, 7.0, 11.0, 11.0, 7.0, st)
+        }
+        .Palette => {
+            path(mut c, [9.0, 2.4, 13.4, 8.4], false, st)
+            path(mut c, [9.0, 2.4, 4.6, 8.4], false, st)
+            c.arc(p(9.0, 10.6), 4.95, -0.46, 3.60, st)
+        }
+        .Regex => {
+            seg(mut c, 11.4, 2.8, 11.4, 9.6, st)
+            seg(mut c, 8.4, 4.5, 14.4, 7.9, st)
+            seg(mut c, 14.4, 4.5, 8.4, 7.9, st)
+            path(mut c, [3.4, 12.2, 5.8, 12.2, 5.8, 14.6, 3.4, 14.6], true, st)
+        }
+        .Globe => {
+            circle(mut c, 9.0, 9.0, 6.4, st)
+            seg(mut c, 2.6, 9.0, 15.4, 9.0, st)
+            c.quad_bezier(p(9.0, 2.6), p(3.6, 9.0), p(9.0, 15.4), st)
+            c.quad_bezier(p(9.0, 2.6), p(14.4, 9.0), p(9.0, 15.4), st)
+        }
+        .Puzzle => {
+            path(mut c, [3.0, 6.0, 6.6, 6.0], false, st)
+            c.arc(p(8.2, 4.8), 1.9, 2.5, 6.9, st)
+            path(mut c, [9.8, 6.0, 13.0, 6.0, 13.0, 9.0], false, st)
+            c.arc(p(14.0, 10.6), 1.9, -2.1, 2.1, st)
+            path(mut c, [13.0, 12.2, 13.0, 15.2, 3.0, 15.2, 3.0, 6.0], false, st)
+        }
+        .Gear => {
+            circle(mut c, 9.0, 9.0, 2.4, st)
+            circle(mut c, 9.0, 9.0, 5.2, st)
+            for k in 0..8u64 {
+                let a = k.to_f32() * 0.7853982
+                let cx = std.f32.cos(a)
+                let cy = std.f32.sin(a)
+                seg(mut c, 9.0 + cx * 5.4, 9.0 + cy * 5.4, 9.0 + cx * 7.2, 9.0 + cy * 7.2, st)
+            }
+        }
+        .Pin => {
+            path(mut c, [6.2, 2.8, 11.8, 2.8, 11.0, 7.2, 13.4, 10.4, 4.6, 10.4, 7.0, 7.2], true, st)
+            seg(mut c, 9.0, 10.4, 9.0, 15.4, st)
+        }
+        .Text => {
+            seg(mut c, 3.0, 4.6, 15.0, 4.6, st)
+            seg(mut c, 3.0, 9.0, 15.0, 9.0, st)
+            seg(mut c, 3.0, 13.4, 10.4, 13.4, st)
+        }
+        .Star => path(mut c, [9.0, 2.6, 10.9, 6.9, 15.6, 7.4, 12.1, 10.5, 13.1, 15.1, 9.0, 12.7, 4.9, 15.1, 5.9, 10.5, 2.4, 7.4, 7.1, 6.9], true, st)
+        .Check => path(mut c, [3.6, 9.4, 7.4, 13.2, 14.4, 5.0], false, st)
+        .Warn => {
+            path(mut c, [9.0, 2.8, 16.0, 15.0, 2.0, 15.0], true, st)
+            seg(mut c, 9.0, 7.0, 9.0, 10.6, st)
+        }
+        .Power => {
+            c.arc(p(9.0, 9.8), 5.4, -0.9, 4.04, st)
+            seg(mut c, 9.0, 2.6, 9.0, 8.4, st)
+        }
+    }
+}
