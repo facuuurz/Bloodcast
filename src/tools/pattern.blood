@@ -1,0 +1,58 @@
+/// Regex tester: `/pattern/ text`, or a bare pattern tried against the clipboard.
+namespace bloodcast.pattern
+
+/// Splits `/pattern/flags text`, honouring `\/`.
+priv fn split(q: str) -> Option<(str, str)> {
+    if !q.starts_with("/") { return .None }
+    let i: u64 = 1
+    while i < q.len() {
+        let c = q.byte(i)
+        if c == '\\' { i += 2; continue }
+        if c == '/' {
+            let raw: str = q[1..i].clone()
+            let pat = raw.replace("\\/", "/")
+            let j = i + 1
+            let icase = false
+            while j < q.len() && q.byte(j) == 'i' { icase = true; j += 1 }
+            let rest: str = q[j..q.len()].clone()
+            return .Some((if icase { "(?i)$pat" } else { pat }, rest.trim_start()))
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn run(q: str, clip: str) -> bloodcast.Output {
+    if q.is_empty() { return bloodcast.Output.hint_only("Type /pattern/ text, or a pattern to try on the clipboard") }
+    let (pat, text): (str, str) = if split(q) is .Some(p) { p } else { (q.clone(), clip.clone()) }
+    if pat.is_empty() { return bloodcast.Output.hint_only("Type a pattern between the slashes") }
+    let m = regex.Matcher.compile(pat, budget: .Runtime) catch {
+        e => return bloodcast.Output.text("The pattern does not compile\n\n$e")
+    }
+    if text.is_empty() { return bloodcast.Output.hint_only("The pattern compiles. Add text after it, or copy some first") }
+    let caps = m.captures_all(text)
+    let out = bloodcast.Output {}
+    for i in 0..std.num.min(caps.len(), 100) {
+        let .Some(s) = caps[i].get(0) else { continue }
+        let hit: str = text[s.lo..s.hi].clone()
+        let sub = "Match ${i + 1} at ${s.lo}..${s.hi}"
+        for g in 1..caps[i].len() {
+            if caps[i].get(g) is .Some(gs) { sub.push("   $$$g = ${text[gs.lo..gs.hi]}") }
+        }
+        let r = bloodcast.value_row(.Regex, .Yellow, sub, bloodcast.one_line(hit, 200))
+        r.act = .Copy(hit.clone())
+        out.rows.push(move r)
+    }
+    if out.rows.is_empty() { out.hint = "No match in ${text.len()} bytes of text" }
+    out
+}
+
+test "matches, groups and refusals" {
+    let o = run("/(\\w+)@(\\w+)/ ana@uno, leo@dos", "")
+    assert o.rows.len() == 2 && o.rows[1].title == "leo@dos"
+    assert o.rows[1].sub.contains("$$1 = leo") && o.rows[1].sub.contains("$$2 = dos")
+    assert run("\\d+", "a1b22").rows.len() == 2
+    assert run("/A/i xax", "").rows.len() == 1
+    assert run("(", "x").detail.contains("does not compile")
+    assert run("z", "abc").hint.starts_with("No match")
+}

@@ -1,0 +1,165 @@
+/// The rows, actions and pages every command speaks.
+///
+/// A command never draws. It returns an `Output` (rows, or one block of text), and the palette
+/// decides how it looks. Actions are plain data too, so tests can read what Enter would do.
+namespace bloodcast
+
+/// Icon names, drawn as vector strokes in `ui/icons.blood`.
+@derive(Copy, Eq, Show)
+pub enum Icon {
+    Cpu, Memory, Disk, Network, Clock, Process
+    Calc, Clipboard, Calendar, Ruler, Note, Timer
+    File, Folder, Search, App
+    Braces, Binary, Key, Hash, Shield, Link, Palette, Regex, Globe
+    Puzzle, Gear, Pin, Text, Star, Check, Warn, Power
+}
+
+/// Tile colors behind an icon.
+@derive(Copy, Eq, Show)
+pub enum Tint { Red, Orange, Yellow, Green, Teal, Blue, Purple, Pink, Gray }
+
+/// What Enter (or another shortcut) does. Data only: `palette.run` is the one place that acts.
+@derive(Eq, Show)
+pub enum Action {
+    None
+    /// Open a command's own page, with text already typed.
+    Open { id: str, query: str }
+    /// Put text on the clipboard and close the palette.
+    Copy { text: str }
+    /// Hand a file, folder or URL to the operating system.
+    OpenPath { path: str }
+    /// Start an installed application.
+    Launch { id: str }
+    ClipCopy { id: u64 }
+    ClipPin { id: u64 }
+    ClipDelete { id: u64 }
+    ClipClear
+    NoteAdd { text: str }
+    NoteDelete { id: u64 }
+    TimerStart { seconds: u64, label: str }
+    TimerCancel { id: u64 }
+    WatchToggle
+    WatchReset
+    HttpSend { text: str }
+    ExtToggle { id: str }
+    ExtGrant { id: str }
+    ExtRun { ext: str, command: str }
+    ExtReload
+    SetTheme
+    SetShortcut { text: str }
+    SetClipLimit
+    SetAutostart
+    SetHideOnBlur
+    CommandToggle { id: str }
+    HistoryUse { text: str }
+    HistoryClear
+    Refresh
+    Quit
+}
+
+/// One line of a list.
+pub struct Row {
+    pub id: str = ""
+    pub icon: Icon = .Text
+    pub tint: Tint = .Gray
+    pub title: str = ""
+    pub sub: str = ""
+    /// Right-aligned note, such as `Command` or `42 %`.
+    pub tag: str = ""
+    /// Byte offsets in `title` that matched the query.
+    pub hits: Vec<u64> = []
+    pub section: str = ""
+    /// `0..=1` draws a meter; negative draws none.
+    pub meter: f32 = -1.0
+    /// `0xRRGGBB` paints the tile in that color instead of `tint`.
+    pub swatch: Option<u32> = .None
+    pub verb: str = "Open"
+    pub act: Action = .None
+    /// Ctrl+Enter.
+    pub alt_verb: str = ""
+    pub alt: Action = .None
+    /// Ctrl+P.
+    pub pin: Action = .None
+    /// Ctrl+D.
+    pub drop: Action = .None
+}
+
+/// A command's answer to the current query.
+pub struct Output {
+    pub rows: Vec<Row> = []
+    /// Monospaced text shown under the rows.
+    pub detail: str = ""
+    /// Shown when there is nothing else, such as a usage hint.
+    pub hint: str = ""
+}
+
+pub fn Output.hint_only(text: str) -> Output { Output { hint: text.clone() } }
+
+pub fn Output.text(text: str) -> Output { Output { detail: text.clone() } }
+
+/// A row that copies `value`, labelled with what the value is.
+pub fn value_row(icon: Icon, tint: Tint, label: str, value: str) -> Row {
+    Row { icon, tint, title: value.clone(), sub: label.clone(), verb: "Copy", act: .Copy(value.clone()) }
+}
+
+/// The part of `s` before `limit` bytes, cut on a character boundary.
+pub fn clip_text(s: str, limit: u64) -> str {
+    if s.len() <= limit { return s.clone() }
+    let cut = s.floor_char_boundary(limit)
+    "${s[0..cut]}…"
+}
+
+/// `s` on one line, for list titles.
+pub fn one_line(s: str, limit: u64) -> str {
+    let out = ""
+    let space = false
+    for c in s.chars() {
+        let u: u32 = c
+        if u <= 32 {
+            space = !out.is_empty()
+        } else {
+            if space { out.push(" "); space = false }
+            out.push_char(c)
+            if out.len() >= limit { out.push("…"); break }
+        }
+    }
+    out
+}
+
+/// Bytes as a short human size.
+pub fn human_bytes(n: u64) -> str {
+    let units: [str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"]
+    let x = n.to_f64()
+    let u: u64 = 0
+    while x >= 1024.0 && u < 5 { x = x / 1024.0; u += 1 }
+    if u == 0 { return "$n B" }
+    "${std.text.fmt_f64_fixed(x, 1)} ${units[u]}"
+}
+
+/// Seconds as `2 d 3 h 4 min` or `04:05`.
+pub fn human_uptime(secs: u64) -> str {
+    let d = secs / 86400
+    let h = secs % 86400 / 3600
+    let m = secs % 3600 / 60
+    if d > 0 { "$d d $h h $m min" } else if h > 0 { "$h h $m min" } else { "$m min ${secs % 60} s" }
+}
+
+pub fn clock_text(secs: u64) -> str {
+    let out = ""
+    let h = secs / 3600
+    if h > 0 { out.push_u64(h); out.push(":") }
+    out.push_u64_pad_start(secs % 3600 / 60, 2, std.text.Char(48))
+    out.push(":")
+    out.push_u64_pad_start(secs % 60, 2, std.text.Char(48))
+    out
+}
+
+test "human text" {
+    assert human_bytes(512) == "512 B"
+    assert human_bytes(1_572_864) == "1.5 MB"
+    assert human_uptime(93_784) == "1 d 2 h 3 min"
+    assert clock_text(65) == "01:05"
+    assert clock_text(3_661) == "1:01:01"
+    assert one_line("  a\n\tb  c ", 80) == "a b c"
+    assert clip_text("ñandú", 3) == "ña…"
+}

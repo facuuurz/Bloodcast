@@ -1,0 +1,172 @@
+/// Unit conversion: `10 km to mi`, `72f in c`, `5 gb`. Without a target it lists every unit of
+/// the same kind.
+namespace bloodcast.units
+
+@derive(Copy, Eq)
+priv enum Kind { Length, Mass, Temp, Volume, Data, Time, Speed, Area, Pressure, Energy, Angle }
+
+priv struct Unit { kind: Kind, names: str, label: str, factor: f64, offset: f64 = 0.0 }
+
+/// `base = x * factor + offset`. The first name is the symbol shown in results.
+priv const UNITS: [Unit; 62] = [
+    Unit { kind: .Length, names: "mm|millimeter|millimeters", label: "Millimeters", factor: 0.001 },
+    Unit { kind: .Length, names: "cm|centimeter|centimeters", label: "Centimeters", factor: 0.01 },
+    Unit { kind: .Length, names: "m|meter|meters|metre|metres", label: "Meters", factor: 1.0 },
+    Unit { kind: .Length, names: "km|kilometer|kilometers|kms", label: "Kilometers", factor: 1000.0 },
+    Unit { kind: .Length, names: "in|inch|inches", label: "Inches", factor: 0.0254 },
+    Unit { kind: .Length, names: "ft|foot|feet", label: "Feet", factor: 0.3048 },
+    Unit { kind: .Length, names: "yd|yard|yards", label: "Yards", factor: 0.9144 },
+    Unit { kind: .Length, names: "mi|mile|miles", label: "Miles", factor: 1609.344 },
+    Unit { kind: .Length, names: "nmi", label: "Nautical miles", factor: 1852.0 },
+    Unit { kind: .Mass, names: "mg|milligram|milligrams", label: "Milligrams", factor: 0.000001 },
+    Unit { kind: .Mass, names: "g|gram|grams", label: "Grams", factor: 0.001 },
+    Unit { kind: .Mass, names: "kg|kilogram|kilograms|kilo|kilos", label: "Kilograms", factor: 1.0 },
+    Unit { kind: .Mass, names: "t|tonne|tonnes|ton|tons", label: "Metric tons", factor: 1000.0 },
+    Unit { kind: .Mass, names: "oz|ounce|ounces", label: "Ounces", factor: 0.028349523125 },
+    Unit { kind: .Mass, names: "lb|lbs|pound|pounds", label: "Pounds", factor: 0.45359237 },
+    Unit { kind: .Mass, names: "st|stone", label: "Stone", factor: 6.35029318 },
+    Unit { kind: .Temp, names: "c|celsius|°c", label: "Celsius", factor: 1.0, offset: 273.15 },
+    Unit { kind: .Temp, names: "f|fahrenheit|°f", label: "Fahrenheit", factor: 0.5555555555555556, offset: 255.3722222222222 },
+    Unit { kind: .Temp, names: "k|kelvin", label: "Kelvin", factor: 1.0 },
+    Unit { kind: .Volume, names: "ml|milliliter|milliliters", label: "Milliliters", factor: 0.001 },
+    Unit { kind: .Volume, names: "l|liter|liters|litre|litres", label: "Liters", factor: 1.0 },
+    Unit { kind: .Volume, names: "m3|m³", label: "Cubic meters", factor: 1000.0 },
+    Unit { kind: .Volume, names: "gal|gallon|gallons", label: "Gallons (US)", factor: 3.785411784 },
+    Unit { kind: .Volume, names: "qt|quart|quarts", label: "Quarts (US)", factor: 0.946352946 },
+    Unit { kind: .Volume, names: "pt|pint|pints", label: "Pints (US)", factor: 0.473176473 },
+    Unit { kind: .Volume, names: "cup|cups", label: "Cups (US)", factor: 0.2365882365 },
+    Unit { kind: .Volume, names: "floz", label: "Fluid ounces (US)", factor: 0.0295735295625 },
+    Unit { kind: .Volume, names: "tbsp", label: "Tablespoons (US)", factor: 0.01478676478125 },
+    Unit { kind: .Volume, names: "tsp", label: "Teaspoons (US)", factor: 0.00492892159375 },
+    Unit { kind: .Data, names: "bit|bits", label: "Bits", factor: 0.125 },
+    Unit { kind: .Data, names: "b|byte|bytes", label: "Bytes", factor: 1.0 },
+    Unit { kind: .Data, names: "kb|kilobyte|kilobytes", label: "Kilobytes", factor: 1.0e3 },
+    Unit { kind: .Data, names: "mb|megabyte|megabytes", label: "Megabytes", factor: 1.0e6 },
+    Unit { kind: .Data, names: "gb|gigabyte|gigabytes", label: "Gigabytes", factor: 1.0e9 },
+    Unit { kind: .Data, names: "tb|terabyte|terabytes", label: "Terabytes", factor: 1.0e12 },
+    Unit { kind: .Data, names: "kib", label: "Kibibytes", factor: 1024.0 },
+    Unit { kind: .Data, names: "mib", label: "Mebibytes", factor: 1048576.0 },
+    Unit { kind: .Data, names: "gib", label: "Gibibytes", factor: 1073741824.0 },
+    Unit { kind: .Data, names: "tib", label: "Tebibytes", factor: 1099511627776.0 },
+    Unit { kind: .Time, names: "ms|millisecond|milliseconds", label: "Milliseconds", factor: 0.001 },
+    Unit { kind: .Time, names: "s|sec|secs|second|seconds", label: "Seconds", factor: 1.0 },
+    Unit { kind: .Time, names: "min|mins|minute|minutes", label: "Minutes", factor: 60.0 },
+    Unit { kind: .Time, names: "h|hr|hrs|hour|hours", label: "Hours", factor: 3600.0 },
+    Unit { kind: .Time, names: "d|day|days", label: "Days", factor: 86400.0 },
+    Unit { kind: .Time, names: "wk|week|weeks", label: "Weeks", factor: 604800.0 },
+    Unit { kind: .Time, names: "yr|year|years", label: "Years (365.25 d)", factor: 31557600.0 },
+    Unit { kind: .Speed, names: "m/s|mps", label: "Meters per second", factor: 1.0 },
+    Unit { kind: .Speed, names: "km/h|kmh|kph", label: "Kilometers per hour", factor: 0.2777777777777778 },
+    Unit { kind: .Speed, names: "mph", label: "Miles per hour", factor: 0.44704 },
+    Unit { kind: .Speed, names: "kn|knot|knots", label: "Knots", factor: 0.5144444444444445 },
+    Unit { kind: .Area, names: "m2|m²|sqm", label: "Square meters", factor: 1.0 },
+    Unit { kind: .Area, names: "km2|km²", label: "Square kilometers", factor: 1.0e6 },
+    Unit { kind: .Area, names: "ha|hectare|hectares", label: "Hectares", factor: 10000.0 },
+    Unit { kind: .Area, names: "ac|acre|acres", label: "Acres", factor: 4046.8564224 },
+    Unit { kind: .Area, names: "ft2|ft²|sqft", label: "Square feet", factor: 0.09290304 },
+    Unit { kind: .Pressure, names: "pa|pascal", label: "Pascals", factor: 1.0 },
+    Unit { kind: .Pressure, names: "bar", label: "Bar", factor: 100000.0 },
+    Unit { kind: .Pressure, names: "psi", label: "Pounds per square inch", factor: 6894.757293168 },
+    Unit { kind: .Energy, names: "j|joule|joules", label: "Joules", factor: 1.0 },
+    Unit { kind: .Energy, names: "kwh", label: "Kilowatt hours", factor: 3.6e6 },
+    Unit { kind: .Angle, names: "deg|degrees|°", label: "Degrees", factor: 0.017453292519943295 },
+    Unit { kind: .Angle, names: "rad|radians", label: "Radians", factor: 1.0 },
+]
+
+priv fn symbol(u: Unit) -> str { u.names.split("|")[0].clone() }
+
+priv fn find(name: str) -> Option<u64> {
+    let want = std.text.lower(name)
+    for i in 0..UNITS.len() {
+        for n in UNITS[i].names.split("|") { if n == want { return .Some(i) } }
+    }
+    .None
+}
+
+pub struct Ask { amount: f64, from: u64, to: Option<u64> }
+
+/// Reads `<number> <unit> [to|in|as|=|→ <unit>]`.
+pub fn parse(q: str) -> Option<Ask> {
+    let s = q.trim()
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if !((c >= '0' && c <= '9') || c == '.' || c == '-' || c == ',') { break }
+        i += 1
+    }
+    if i == 0 { return .None }
+    let raw: str = s[0..i].clone()
+    let num = raw.replace(",", "")
+    let amount = std.num.parse_f64(num) catch { _ => return .None }
+    let words: Vec<str> = []
+    let tail: str = s[i..s.len()].clone()
+    for w in tail.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if words.is_empty() { return .None }
+    let .Some(from) = find(words[0]) else { return .None }
+    if words.len() == 1 { return .Some(Ask { amount, from, to: .None }) }
+    let last = words[words.len() - 1].clone()
+    let linked = words.len() == 3 && (words[1] == "to" || words[1] == "in" || words[1] == "as" || words[1] == "=" || words[1] == "→" || words[1] == "a" || words[1] == "en")
+    if !linked { return .None }
+    let .Some(to) = find(last) else { return .None }
+    if UNITS[to].kind != UNITS[from].kind { return .None }
+    .Some(Ask { amount, from, to: .Some(to) })
+}
+
+pub fn convert(x: f64, from: u64, to: u64) -> f64 {
+    if from == to { return x }
+    (x * UNITS[from].factor + UNITS[from].offset - UNITS[to].offset) / UNITS[to].factor
+}
+
+priv fn answer(a: Ask, to: u64) -> bloodcast.Row {
+    let v = bloodcast.calc.pretty(convert(a.amount, a.from, to))
+    let u = symbol(UNITS[to])
+    bloodcast.value_row(.Ruler, .Orange, "${bloodcast.calc.pretty(a.amount)} ${symbol(UNITS[a.from])} in ${UNITS[to].label}", "$v $u")
+}
+
+/// The single inline answer shown on the home list.
+pub fn inline(q: str) -> Option<bloodcast.Row> {
+    let .Some(a) = parse(q) else { return .None }
+    let .Some(to) = a.to else { return .None }
+    .Some(answer(a, to))
+}
+
+pub fn run(q: str) -> bloodcast.Output {
+    if q.trim().is_empty() { return bloodcast.Output.hint_only("Type an amount and a unit, such as 10 km to mi, 72f in c or 5 gb") }
+    let .Some(a) = parse(q) else { return bloodcast.Output.hint_only("No conversion for that. Try 10 km to mi") }
+    let out = bloodcast.Output {}
+    if a.to is .Some(to) { out.rows.push(answer(a, to)); return out }
+    for i in 0..UNITS.len() {
+        if i != a.from && UNITS[i].kind == UNITS[a.from].kind { out.rows.push(answer(a, i)) }
+    }
+    out
+}
+
+priv fn say(q: str) -> str { if inline(q) is .Some(r) { r.title.clone() } else { "none" } }
+
+test "conversions" {
+    assert say("10 km to mi") == "6.21371192237 mi"
+    assert say("72f in c") == "22.2222222222 c"
+    assert say("100 c to f") == "212 f"
+    assert say("0 c to k") == "273.15 k"
+    assert say("1 gib to mib") == "1,024 mib"
+    assert say("100 km/h to mph") == "62.1371192237 mph"
+    assert say("90 min to h") == "1.5 h"
+    assert say("1,500 m to km") == "1.5 km"
+}
+
+test "units of different kinds and unknown units are refused" {
+    assert say("10 km to kg") == "none"
+    assert say("10 foo to bar") == "none"
+    assert say("km to mi") == "none"
+    assert run("5 gb").rows.len() == 9
+}
+
+test "every unit survives a round trip" (seed: u64, mut random: std.Tape) {
+    let i = random.pick(UNITS.len())
+    let j = random.pick(UNITS.len())
+    if UNITS[i].kind == UNITS[j].kind {
+        let x = random.pick(100_000).to_f64() / 7.0
+        let back = convert(convert(x, i, j), j, i)
+        assert std.f64.abs(back - x) <= 1.0e-6 * (1.0 + std.f64.abs(x))
+    }
+}

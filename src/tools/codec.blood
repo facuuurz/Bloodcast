@@ -1,0 +1,181 @@
+/// JSON, Base64, URL, hash, UUID and JWT tools.
+namespace bloodcast.codec
+
+pub fn json(q: str) -> bloodcast.Output {
+    let s = q.trim()
+    if s.is_empty() { return bloodcast.Output.hint_only("Paste JSON here, or copy it first and open this command") }
+    let pretty = std.json.format_pretty(s) catch {
+        e => return bloodcast.Output.text("Not valid JSON\n\n${e.format_in(s)}")
+    }
+    bloodcast.Output { detail: move pretty }
+}
+
+/// Whether `s` is a JSON object or array, for prefilling from the clipboard.
+pub fn looks_like_json(s: str) -> bool {
+    let t = s.trim()
+    if !(t.starts_with("{") || t.starts_with("[")) || t.len() > 262_144 { return false }
+    let _ = std.json.format_pretty(t) catch { _ => return false }
+    true
+}
+
+priv fn printable(b: Vec<u8>) -> Option<str> {
+    let s = std.text.from_utf8(b.clone()) catch { _ => return .None }
+    for c in s.chars() {
+        let u: u32 = c
+        if u < 32 && u != 9 && u != 10 && u != 13 { return .None }
+    }
+    .Some(s)
+}
+
+priv fn decode64(s: str) -> Option<str> {
+    let raw = std.enc.base64_decode_vec(s, .Standard) catch {
+        _ => std.enc.base64_decode_vec(s, .UrlNoPad) catch { _ => return .None }
+    }
+    printable(raw)
+}
+
+pub fn base64(q: str) -> bloodcast.Output {
+    if q.is_empty() { return bloodcast.Output.hint_only("Type text to encode, or Base64 to decode") }
+    let out = bloodcast.Output {}
+    if q.trim().len() >= 4 {
+        if decode64(q.trim()) is .Some(t) { out.rows.push(bloodcast.value_row(.Binary, .Teal, "Decoded", t)) }
+    }
+    out.rows.push(bloodcast.value_row(.Binary, .Teal, "Encoded", std.enc.base64_str(q, .Standard)))
+    out.rows.push(bloodcast.value_row(.Binary, .Teal, "Encoded, URL safe", std.enc.base64_str(q, .UrlNoPad)))
+    out
+}
+
+pub fn url(q: str) -> bloodcast.Output {
+    if q.is_empty() { return bloodcast.Output.hint_only("Type text or a URL to encode and decode") }
+    let out = bloodcast.Output {}
+    if q.contains("%") {
+        let t = ""
+        let ok = true
+        std.url.decode_component(q, mut t) catch { _ => ok = false }
+        if ok { out.rows.push(bloodcast.value_row(.Link, .Blue, "Decoded", t)) }
+    }
+    let e = ""
+    std.url.encode_component(mut e, q)
+    out.rows.push(bloodcast.value_row(.Link, .Blue, "Encoded component", e))
+    let f = ""
+    std.url.encode_form(mut f, q)
+    out.rows.push(bloodcast.value_row(.Link, .Blue, "Encoded form value", f))
+    if q.contains("://") {
+        if (try std.url.parse(q)).ok() is .Some(u) {
+            out.rows.push(bloodcast.value_row(.Globe, .Blue, "Host", u.host))
+            if !u.path.is_empty() { out.rows.push(bloodcast.value_row(.Globe, .Blue, "Path", u.path)) }
+        }
+    }
+    out
+}
+
+priv fn hex(b: [u8]) -> str { std.enc.hex_str(b) }
+
+pub fn hash(q: str) -> bloodcast.Output {
+    if q.is_empty() { return bloodcast.Output.hint_only("Type text to hash") }
+    let out = bloodcast.Output {}
+    let b = std.bytes.of_str(q)
+    out.rows.push(bloodcast.value_row(.Hash, .Purple, "SHA-256", hex(std.crypto.sha256(b))))
+    out.rows.push(bloodcast.value_row(.Hash, .Purple, "SHA-512", hex(std.crypto.sha512(b))))
+    out.rows.push(bloodcast.value_row(.Hash, .Purple, "BLAKE3", hex(std.hash.blake3(b))))
+    out.rows.push(bloodcast.value_row(.Hash, .Gray, "SHA-1 (broken, for checksums only)", hex(std.crypto.sha1(b))))
+    out.rows.push(bloodcast.value_row(.Hash, .Gray, "MD5 (broken, for checksums only)", hex(std.crypto.md5(b))))
+    out
+}
+
+/// `count` fresh UUIDs; the query filters nothing and only sets how many.
+pub fn uuid(q: str) -> bloodcast.Output needs { std.sys.Random, std.sys.Clock } {
+    let want = std.num.parse_u64(q.trim()) ?? 5
+    let n = std.num.clamp(want, 1, 50)
+    let out = bloodcast.Output {}
+    let all = ""
+    for i in 0..n {
+        let u = std.Uuid.v4() catch { _ => return bloodcast.Output.hint_only("The system has no randomness to offer") }
+        let s = std.text.show(u)
+        if i > 0 { all.push("\n") }
+        all.push(s)
+        let r = bloodcast.value_row(.Key, .Green, "Version 4, random", s)
+        if i == 0 { r.verb = "Copy" }
+        r.alt_verb = "Copy All"
+        out.rows.push(move r)
+    }
+    let v7 = std.Uuid.v7() catch { _ => return out }
+    out.rows.push(bloodcast.value_row(.Key, .Teal, "Version 7, sorts by time", std.text.show(v7)))
+    for r in mut out.rows { r.alt_verb = "Copy All"; r.alt = .Copy(all.clone()) }
+    out
+}
+
+priv fn part(s: str) -> Option<str> {
+    let raw = std.enc.base64_decode_vec(s, .UrlNoPad) catch { _ => return .None }
+    let t = std.text.from_utf8(raw) catch { _ => return .None }
+    let p = std.json.format_pretty(t) catch { _ => return .None }
+    .Some(p)
+}
+
+priv fn when(payload: str, field: str, label: str, now_s: i64, mut out: str) {
+    let c = std.json.Cursor.new(payload)
+    let v = c.field(field) catch { _ => return }
+    let t = v.as_u64() catch { _ => return }
+    if t > 9_000_000_000 { return }
+    let ts = std.time.Timestamp { ns: t.to_i64() * 1_000_000_000 }
+    out.push("$label  ${std.time.format_rfc3339(ts)}")
+    if field == "exp" { out.push(if t.to_i64() < now_s { "  (expired)" } else { "  (still valid)" }) }
+    out.push("\n")
+}
+
+/// Decodes a token without checking its signature, and says so.
+pub fn jwt(q: str, now_s: i64) -> bloodcast.Output {
+    let s = q.trim()
+    if s.is_empty() { return bloodcast.Output.hint_only("Paste a JSON Web Token") }
+    let parts = s.split(".")
+    if parts.len() != 3 { return bloodcast.Output.hint_only("A token has three parts separated by dots; this has ${parts.len()}") }
+    let .Some(head) = part(parts[0]) else { return bloodcast.Output.hint_only("The header is not Base64url JSON") }
+    let .Some(body) = part(parts[1]) else { return bloodcast.Output.hint_only("The payload is not Base64url JSON") }
+    let times = ""
+    when(body, "iat", "Issued ", now_s, mut times)
+    when(body, "nbf", "Starts ", now_s, mut times)
+    when(body, "exp", "Expires", now_s, mut times)
+    if !times.is_empty() { times.push("\n") }
+    bloodcast.Output { detail: "Header\n$head\n\nPayload\n$body\n\n${times}The signature was not checked." }
+}
+
+test "json is formatted, and errors point at the byte" {
+    assert json("{\"a\":[1,2]}").detail == "{\n  \"a\": [\n    1,\n    2\n  ]\n}"
+    assert json("{\"a\":}").detail.starts_with("Not valid JSON")
+    assert looks_like_json(" [1] ") && !looks_like_json("[1") && !looks_like_json("hello")
+}
+
+test "base64 both ways" {
+    let e = base64("hola")
+    assert e.rows[e.rows.len() - 2].title == "aG9sYQ=="
+    assert base64("aG9sYQ==").rows[0].title == "hola"
+    assert base64("aG9sYQ").rows[0].title == "hola"
+}
+
+test "url both ways" {
+    assert url("a b&c").rows[0].title == "a%20b%26c"
+    assert url("a%20b").rows[0].title == "a b"
+}
+
+test "known hashes" {
+    let h = hash("abc")
+    assert h.rows[0].title == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert h.rows[3].title == "a9993e364706816aba3e25717850c26c9cd0d89d"
+    assert h.rows[4].title == "900150983cd24fb0d6963f7d28e17f72"
+}
+
+test "a token is decoded and its dates are judged" {
+    let t = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiZXhwIjoxNTE2MjM5MDIyfQ.c2ln"
+    let d = jwt(t, 1_600_000_000).detail
+    assert d.contains("\"alg\": \"HS256\"") && d.contains("John Doe")
+    assert d.contains("2018-01-18T01:30:22Z  (expired)") && d.contains("not checked")
+    assert jwt("a.b", 0).hint.contains("three parts")
+}
+
+test "uuids are well formed and distinct" {
+    provide { std.sys.Random.Live, std.sys.Clock.Live } {
+        let u = uuid("3")
+        assert u.rows.len() == 4 && u.rows[0].title.len() == 36
+        assert u.rows[0].title != u.rows[1].title && u.rows[0].title.byte(14) == '4' && u.rows[3].title.byte(14) == '7'
+    }
+}
