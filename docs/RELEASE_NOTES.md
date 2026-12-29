@@ -14,4 +14,6 @@ Get-FileHash .\bloodcast-0.1.0-windows-x86_64.zip
 
 On Linux, `sha256sum --check --ignore-missing SHA256SUMS.txt` compares it for you.
 
+[Code signing policy](https://github.com/facuuurz/Bloodcast/blob/main/docs/CODE_SIGNING.md) and [privacy policy](https://github.com/facuuurz/Bloodcast/blob/main/docs/PRIVACY.md).
+
 Known gaps are in [LIMITATIONS.md](https://github.com/facuuurz/Bloodcast/blob/main/docs/LIMITATIONS.md).

@@ -56,6 +56,14 @@ sed "s|^Exec=bloodcast|Exec=\"$PWD/bloodcast\"|" bloodcast.desktop > ~/.local/sh
 cp bloodcast.svg ~/.local/share/icons/hicolor/scalable/apps/
 ```
 
+### Uninstall
+
+1. In Settings, turn off **Start With the System** if you turned it on.
+2. Press Ctrl+Q with the window open.
+3. Delete the folder you unpacked.
+4. Delete your settings and history: `%APPDATA%\Bloodcast` on Windows, `~/.config/bloodcast` and `~/.local/share/bloodcast` on Linux.
+5. On Linux, delete the menu entry if you installed it: `~/.local/share/applications/bloodcast.desktop` and `~/.local/share/icons/hicolor/scalable/apps/bloodcast.svg`.
+
 ## Keys
 
 | Key | Does |
@@ -99,6 +107,10 @@ Search takes about 0.01 ms on the home list and 7 to 8 ms per keystroke over 99,
 * [Benchmarks](docs/BENCHMARKS.md)
 * [Building and testing](docs/BUILDING.md)
 * [Recording the demo](docs/DEMO.md)
+
+## Code signing policy
+
+Releases are not signed yet. The [code signing policy](docs/CODE_SIGNING.md) says who builds and approves them, and how signing will work. The [privacy policy](docs/PRIVACY.md) says what Bloodcast keeps and when it uses the network: only when you ask it to.
 
 ## License
 
