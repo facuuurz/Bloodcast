@@ -43,3 +43,13 @@ jobs:
         with:
           name: windows-smoke
           path: smoke
+      - name: Print the pictures
+        if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem smoke -Filter *.png | ForEach-Object {
+            $i = [System.Drawing.Image]::FromFile($_.FullName)
+            $m = New-Object IO.MemoryStream; $i.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg); $i.Dispose()
+            "PIC-BEGIN $($_.BaseName)"; [Convert]::ToBase64String($m.ToArray(), 'InsertLineBreaks'); "PIC-END"
+          }

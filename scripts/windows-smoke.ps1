@@ -25,7 +25,7 @@ function Key([byte[]]$keys) {
   [array]::Reverse($keys)
   foreach ($k in $keys) { [Win]::keybd_event($k, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 }
 }
-function Type([string]$text) { [System.Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 450 }
+function Enter-Text([string]$text) { [System.Windows.Forms.SendKeys]::SendWait($text); Start-Sleep -Milliseconds 450 }
 function Shot([string]$name) {
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -55,29 +55,29 @@ Start-Sleep -Milliseconds 900
 Check "Alt+Space opens it" (Shown)
 Check "it takes the keyboard" ([Win]::GetForegroundWindow() -eq (Window))
 Shot "1-home"
-Type "128*4{+}2"; Shot "2-calculator"
-Type "^a"; Type "cpu"; Type "{ENTER}"; Start-Sleep -Seconds 4; Shot "3-cpu"
-Type "{ESC}"; Type "^a"; Type "disk"; Type "{ENTER}"; Start-Sleep -Milliseconds 1200; Shot "4-disk"
-Type "{ESC}"; Type "^a"; Type "network inf"; Type "{ENTER}"; Start-Sleep -Milliseconds 2200; Shot "5-network"
-Type "{ESC}"; Type "^a"; Type "running"; Type "{ENTER}"; Start-Sleep -Milliseconds 2600; Shot "6-processes"
-Type "{ESC}"; Type "^a"; Type "uuid"; Type "{ENTER}"; Shot "7-uuid"
-Type "{ENTER}"; Start-Sleep -Milliseconds 600
+Enter-Text "128*4{+}2"; Shot "2-calculator"
+Enter-Text "^a"; Enter-Text "cpu"; Enter-Text "{ENTER}"; Start-Sleep -Seconds 4; Shot "3-cpu"
+Enter-Text "{ESC}"; Enter-Text "^a"; Enter-Text "disk"; Enter-Text "{ENTER}"; Start-Sleep -Milliseconds 1200; Shot "4-disk"
+Enter-Text "{ESC}"; Enter-Text "^a"; Enter-Text "network inf"; Enter-Text "{ENTER}"; Start-Sleep -Milliseconds 2200; Shot "5-network"
+Enter-Text "{ESC}"; Enter-Text "^a"; Enter-Text "running"; Enter-Text "{ENTER}"; Start-Sleep -Milliseconds 2600; Shot "6-processes"
+Enter-Text "{ESC}"; Enter-Text "^a"; Enter-Text "uuid"; Enter-Text "{ENTER}"; Shot "7-uuid"
+Enter-Text "{ENTER}"; Start-Sleep -Milliseconds 600
 $clip = Get-Clipboard -Raw
 Check "Enter copies a UUID to the clipboard" ($clip -match "^[0-9a-f]{8}-[0-9a-f]{4}-4")
 Check "copying hides the window" (-not (Shown))
 Set-Clipboard '{"native":true,"runtime":"none","tags":["launcher","blood"]}'; Start-Sleep -Milliseconds 900
 Key @(0x12, 0x20); Start-Sleep -Milliseconds 600
-Type "json"; Type "{ENTER}"; Shot "8-json"
-Type "{ESC}"; Type "^a"; Type "clipboard"; Type "{ENTER}"; Shot "9-clipboard"
-Type "{ESC}"; Type "^a"; Type "settings"; Type "{ENTER}"; Shot "10-settings"
-Type "{ESC}"; Type "^a"; Type "{BACKSPACE}"; Shot "11-home-again"
-Type "{ESC}"; Start-Sleep -Milliseconds 400
+Enter-Text "json"; Enter-Text "{ENTER}"; Shot "8-json"
+Enter-Text "{ESC}"; Enter-Text "^a"; Enter-Text "clipboard"; Enter-Text "{ENTER}"; Shot "9-clipboard"
+Enter-Text "{ESC}"; Enter-Text "^a"; Enter-Text "settings"; Enter-Text "{ENTER}"; Shot "10-settings"
+Enter-Text "{ESC}"; Enter-Text "^a"; Enter-Text "{BACKSPACE}"; Shot "11-home-again"
+Enter-Text "{ESC}"; Start-Sleep -Milliseconds 400
 Check "Escape hides it" (-not (Shown))
 Check "the clipboard history was saved" ((Get-Content -Raw (Join-Path $env:BLOODCAST_HOME "clipboard.json")) -match "launcher")
 Start-Process $Exe -ArgumentList "toggle" -Wait; Start-Sleep -Milliseconds 600
 Check "bloodcast toggle shows the running one" (Shown)
 $p.Refresh(); $report.used_working_set_mb = [math]::Round($p.WorkingSet64 / 1MB, 1)
-Type "^q"; Start-Sleep -Milliseconds 1500; $p.Refresh()
+Enter-Text "^q"; Start-Sleep -Milliseconds 1500; $p.Refresh()
 Check "Ctrl+Q quits cleanly" $p.HasExited
 if (-not $p.HasExited) { $p.Kill() }
 
