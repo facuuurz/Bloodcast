@@ -99,7 +99,11 @@ priv fn cap(mut v: ui.View<Msg>, key: str, label: str, t: bloodcast.look.Palette
     v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, justify: .Center, min_w: 22.0, style: box }) { mut v => v.text("l", label, ink) }
 }
 
-priv fn tile(mut v: ui.View<Msg>, r: Row, t: bloodcast.look.Palette) {
+priv fn tile(mut v: ui.View<Msg>, r: Row, picture: u32, t: bloodcast.look.Palette) {
+    if picture != 0 {
+        v.image("pic", ui.Size { w: 26.0, h: 26.0 }, ui.ImageId { raw: picture })
+        return
+    }
     let base = if r.swatch is .Some(rgb) { rgb } else { bloodcast.look.tile(r.tint) }
     let color = ui.Color.from_rgb(base, 1.0)
     let st = v.style(ui.Style { bg: .Some(color), radius: 7.0, border_w: 1.0, border: .Some(ui.Color.from_rgb(if t.light { 0x000000 } else { 0xffffff }, 0.14)) })
@@ -150,14 +154,14 @@ priv fn meter(mut v: ui.View<Msg>, i: u64, x: f32, t: bloodcast.look.Palette, ti
     }
 }
 
-priv fn row(mut v: ui.View<Msg>, r: Row, i: u64, picked: bool, t: bloodcast.look.Palette) {
+priv fn row(mut v: ui.View<Msg>, r: Row, i: u64, picked: bool, picture: u32, t: bloodcast.look.Palette) {
     let title = ui.Font.sized(14.0, ui.FACE_MEDIUM)
     let small = ui.Font.sized(12.5, ui.FACE_REGULAR)
     // The selected row keeps its own highlight under the pointer.
     let hover = v.style(ui.Style { hover_bg: .Some(if picked { ui.Color.clear() } else { t.hover }), radius: 9.0, pad: ui.Insets.xy(10.0, 0.0) })
     v.row_ix(i, ui.Box { h: .Fixed(ROW), align: .Center, gap: 11.0, style: hover }) { mut v =>
         v.on_click(.Click(i))
-        tile(mut v, r, t)
+        tile(mut v, r, picture, t)
         let right: f32 = if r.meter >= 0.0 { METER_TAG + 11.0 } else if r.tag.is_empty() { 0.0 } else { v.measure_text(r.tag, small) + 11.0 }
         let bar: f32 = if r.meter >= 0.0 { 121.0 } else { 0.0 }
         // Leaves the gap before the subtitle, and a little slack for rounding at fractional scales.
@@ -198,6 +202,9 @@ priv fn trace(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette) {
     }
 }
 
+/// The uploaded icon of the application a row starts, or 0.
+priv fn picture_of(s: State, r: Row) -> u32 { if r.act is .Launch(id) { s.icons.get(id) ?? 0 } else { 0 } }
+
 priv fn list(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, height: f32) {
     // The highlight glides between rows, so it lives under them at a sprung offset.
     let y: f32 = span(s, s.top, s.sel) - ROW
@@ -217,7 +224,7 @@ priv fn list(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, height: f
                     v.col_at("sec", i, ui.Box { h: .Fixed(SECTION) }) { mut v => v.text("s", s.rows[i].section, title) }
                     used += SECTION
                 }
-                row(mut v, s.rows[i], i, i == s.sel, t)
+                row(mut v, s.rows[i], i, i == s.sel, picture_of(s, s.rows[i]), t)
                 used += ROW
             }
         }
@@ -353,7 +360,7 @@ pub fn draw(s: State, now_ns: u64, mut v: ui.View<Msg>) {
                     if s.page == "cpu" && s.cpu_trace.len() > 1 { trace(mut v, s, t); list(mut v, s, t, BODY - 90.0) } else { list(mut v, s, t, BODY) }
                 } else {
                     let above: f32 = if s.rows.is_empty() { 0.0 } else { ROW + 6.0 }
-                    if !s.rows.is_empty() { row(mut v, s.rows[0], 0, false, t); v.spacer("sp", .Fill, .Fixed(6.0)) }
+                    if !s.rows.is_empty() { row(mut v, s.rows[0], 0, false, 0, t); v.spacer("sp", .Fill, .Fixed(6.0)) }
                     text_pane(mut v, s, t, BODY - above)
                 }
             }

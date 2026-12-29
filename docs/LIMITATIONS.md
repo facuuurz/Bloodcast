@@ -28,7 +28,7 @@ Blood had been public for seven days when this was written. Version 0.0.26 is pr
 
 * **Wayland.** It has no way for a program to claim a global shortcut that works everywhere. Bind a key to `bloodcast toggle` in your compositor. Clipboard history and placement there are untested.
 * **macOS.** `pkg/ui` supports it, but Bloodcast's system readings and application list do not exist for it, and nothing was tested.
-* **Application icons** are not shown. Every application has the same tile.
+* **Application icons** come from the shell on Windows, and from the hicolor theme or `pixmaps` on Linux. Other icon themes and XPM files are not read, so those applications keep the plain tile.
 * **Images and rich text** in the clipboard are not recorded, only text up to 64 KB. Files copied in Explorer or a file manager are recorded only when the system also offers them as text.
 * **Passwords.** Bloodcast cannot tell a password from other text, so one that you copy enters the history. Delete it with Ctrl+D, or lower the limit in Settings. The history is not encrypted.
 * **File search** covers names in your home folder, not contents, and stops at 300,000 entries. New files appear after five minutes or a restart.

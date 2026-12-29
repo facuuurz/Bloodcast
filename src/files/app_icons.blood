@@ -1,0 +1,77 @@
+/// The picture of an application, as pixels ready to upload.
+/// Linux: the `Icon=` name looked up in the hicolor theme, as PNG or SVG. Windows: the shell.
+namespace bloodcast.app_icons
+
+pub struct Picture {
+    pub id: str
+    pub side: u64
+    /// Straight alpha RGBA8, `side * side * 4` bytes.
+    pub rgba: Vec<u8>
+}
+
+/// Twice the size on screen, so it stays sharp on high density displays.
+pub const SIDE: u64 = 56
+
+/// A file larger than this is not an icon.
+priv const MAX_BYTES: u64 = 2_097_152
+
+priv const SIZES: [str; 8] = ["64x64", "48x48", "128x128", "256x256", "512x512", "scalable", "96x96", "32x32"]
+
+/// Decodes a PNG or SVG file and fits it in a square.
+priv fn decode(id: str, path: str) -> Option<Picture> needs { std.sys.Fs } {
+    let meta = std.sys.Fs.stat(path) catch { _ => return .None }
+    if meta.len == 0 || meta.len > MAX_BYTES { return .None }
+    let bytes = std.sys.Fs.read(path) catch { _ => return .None }
+    if path.ends_with(".svg") {
+        let s = svg.render(bytes, SIDE, SIDE) catch { _ => return .None }
+        if s.pixels.len() != SIDE * SIDE * 4 { return .None }
+        return .Some(Picture { id: id.clone(), side: SIDE, rgba: s.pixels })
+    }
+    let img = image.decode(bytes, image.Caps { max_pixels: 1_100_000 }) catch { _ => return .None }
+    if img.w != img.h { return .None }
+    let side = SIDE.to_u32()
+    if img.w > side { img = image.resize(img, side, side) catch { _ => return .None } }
+    .Some(Picture { id: id.clone(), side: img.w.to_u64(), rgba: img.pixels })
+}
+
+/// Loads the icon of `app`, or nothing when it has none that can be read.
+pub fn load(app: bloodcast.apps.App, app_dirs: [str]) -> Option<Picture> needs { std.sys.Fs, bloodcast.win.Win } {
+    if std.os.target() is .Windows {
+        let (side, rgba) = bloodcast.win.icon_of(app.id)?
+        return .Some(Picture { id: app.id.clone(), side, rgba })
+    }
+    let name = app.icon
+    if name.is_empty() { return .None }
+    if name.starts_with("/") { return decode(app.id, name) }
+    // A name is a file name in a theme folder. Anything that could leave it is refused.
+    if name.contains("/") || name.starts_with(".") { return .None }
+    let stem = if name.ends_with(".png") || name.ends_with(".svg") { name[0..name.len() - 4].clone() } else { name.clone() }
+    for d in app_dirs {
+        if !d.ends_with("/applications") { continue }
+        let base = d[0..d.len() - 13].clone()
+        for size in SIZES {
+            let kind = if size == "scalable" { "svg" } else { "png" }
+            if decode(app.id, "$base/icons/hicolor/$size/apps/$stem.$kind") is .Some(p) { return .Some(p) }
+        }
+        for kind in ["png", "svg"] { if decode(app.id, "$base/pixmaps/$stem.$kind") is .Some(p) { return .Some(p) } }
+    }
+    .None
+}
+
+test "icons are found by name, sized, and cannot leave the theme" {
+    provide { std.sys.MemFs, bloodcast.win.Win } {
+        let app = bloodcast.apps.App { id: "a", name: "A", icon: "paint" }
+        let dirs: Vec<str> = ["/usr/share/applications"]
+        assert load(app, dirs) is .None
+        let _ = try std.sys.Fs.make_dir_all("/usr/share/icons/hicolor/scalable/apps")
+        let _ = try std.sys.Fs.make_dir_all("/usr/share/pixmaps")
+        let _ = try std.sys.write_text("/usr/share/icons/hicolor/scalable/apps/paint.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\" fill=\"#ff0000\"/></svg>")
+        let .Some(p) = load(app, dirs) else { assert false; return }
+        assert p.side == SIDE && p.rgba.len() == SIDE * SIDE * 4 && p.rgba[0] == 255 && p.rgba[1] == 0 && p.rgba[3] == 255
+        app.icon = "../apps/paint"
+        assert load(app, dirs) is .None
+        let _ = try std.sys.write_text("/usr/share/pixmaps/broken.png", "not a picture")
+        app.icon = "broken"
+        assert load(app, dirs) is .None
+    }
+}

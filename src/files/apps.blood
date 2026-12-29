@@ -10,6 +10,8 @@ pub struct App {
     /// Program and arguments, already split. Empty on Windows, where the shortcut is opened.
     pub argv: Vec<str> = []
     pub terminal: bool = false
+    /// Icon name or file, from the desktop entry. Empty on Windows, where the shell knows.
+    pub icon: str = ""
 }
 
 /// Splits an `Exec=` value by the Desktop Entry rules: double quotes group, a backslash escapes
@@ -65,6 +67,7 @@ pub fn parse_desktop(id: str, text: str) -> Option<App> {
             "Comment" => if app.sub.is_empty() { app.sub = val }
             "Keywords" => app.words = val.replace(";", " ")
             "Exec" => exec = val
+            "Icon" => app.icon = val.trim()
             "Terminal" => app.terminal = val == "true"
             "NoDisplay" | "Hidden" => if val == "true" { return .None }
             _ => {}

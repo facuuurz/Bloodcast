@@ -10,6 +10,7 @@ pub enum Job {
     Extension { token: u64, call: bloodcast.ext.Call }
     Open { path: str }
     Start { app: bloodcast.apps.App }
+    Icon { app: bloodcast.apps.App, dirs: Vec<str> }
     Autostart { on: bool, exe: str, places: bloodcast.paths.Places }
 }
 
@@ -20,6 +21,7 @@ pub enum Done {
     Http { token: u64, output: bloodcast.Output }
     Extension { token: u64, output: bloodcast.Output }
     Opened { ok: bool, what: str }
+    Icon { picture: Option<bloodcast.app_icons.Picture> }
     Autostart { ok: bool, on: bool }
 }
 
@@ -97,6 +99,7 @@ pub fn perform(move j: Job, stop: || -> bool) -> Done needs { std.sys.Fs, std.sy
         .Extension { token, call } => .Extension { token, output: bloodcast.ext.run(call) }
         .Open(path) => .Opened { ok: bloodcast.launch.open(path), what: path.clone() }
         .Start(app) => .Opened { ok: bloodcast.launch.start(app), what: app.name.clone() }
+        .Icon { app, dirs } => .Icon(bloodcast.app_icons.load(app, dirs))
         .Autostart { on, exe, places } => .Autostart { ok: bloodcast.launch.autostart(on, exe, places), on }
     }
 }

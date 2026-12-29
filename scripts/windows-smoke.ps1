@@ -71,6 +71,7 @@ Enter-Text "json"; Enter-Text "{ENTER}"; Shot "8-json"
 Enter-Text "{ESC}"; Enter-Text "^a"; Enter-Text "clipboard"; Enter-Text "{ENTER}"; Shot "9-clipboard"
 Enter-Text "{ESC}"; Enter-Text "^a"; Enter-Text "settings"; Enter-Text "{ENTER}"; Shot "10-settings"
 Enter-Text "{ESC}"; Enter-Text "^a"; Enter-Text "{BACKSPACE}"; Shot "11-home-again"
+for ($i = 0; $i -lt 6; $i++) { Enter-Text "{PGDN}" }; Start-Sleep -Milliseconds 900; Shot "12-applications"
 Enter-Text "{ESC}"; Start-Sleep -Milliseconds 400
 Check "Escape hides it" (-not (Shown))
 Check "the clipboard history was saved" ((Get-Content -Raw (Join-Path $env:BLOODCAST_HOME "clipboard.json")) -match "launcher")

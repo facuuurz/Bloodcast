@@ -43,6 +43,28 @@ pub shareable extern service Win {
     priv fn post_message(hwnd: u64, msg: u32, wparam: u64, lparam: i64) -> i32 = "PostMessageW"
     @target(os: "windows")
     priv fn shell_execute(hwnd: u64, @ptr verb: [u16], @ptr file: [u16], params: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
+    @target(os: "windows")
+    priv fn file_info(@ptr path: [u16], attrs: u32, @ptr mut out: [u8], size: u32, flags: u32) -> u64 = "SHGetFileInfoW"
+    @target(os: "windows")
+    priv fn image_list(which: i32, @ptr iid: [u8], @ptr mut out: [u64]) -> i32 = "SHGetImageList"
+    @target(os: "windows")
+    priv fn list_icon(list: u64, index: i32, flags: u32) -> u64 = "ImageList_GetIcon"
+    @target(os: "windows")
+    priv fn com_start(reserved: u64, model: u32) -> i32 = "CoInitializeEx"
+    @target(os: "windows")
+    priv fn com_stop() -> () = "CoUninitialize"
+    @target(os: "windows")
+    priv fn icon_info(icon: u64, @ptr mut out: [u8]) -> i32 = "GetIconInfo"
+    @target(os: "windows")
+    priv fn destroy_icon(icon: u64) -> i32 = "DestroyIcon"
+    @target(os: "windows")
+    priv fn screen_dc(hwnd: u64) -> u64 = "GetDC"
+    @target(os: "windows")
+    priv fn release_dc(hwnd: u64, dc: u64) -> i32 = "ReleaseDC"
+    @target(os: "windows")
+    priv fn bitmap_bits(dc: u64, bitmap: u64, start: u32, lines: u32, @ptr mut out: [u8], @ptr mut info: [u8], usage: u32) -> i32 = "GetDIBits"
+    @target(os: "windows")
+    priv fn delete_object(h: u64) -> i32 = "DeleteObject"
 }
 
 /// `s` as NUL-terminated UTF-16.
@@ -208,6 +230,83 @@ pub fn reading(with_procs: bool) -> bloodcast.sysinfo.Reading needs { Win } {
         if with_procs { r.procs = procs() }
     }
     r
+}
+
+/// Reads `bitmap` as `side` by `side` top-down BGRA.
+priv fn bits_of(dc: u64, bitmap: u64, side: u64) -> Option<Vec<u8>> needs { Win } {
+    // BITMAPINFOHEADER, and room for the color table GetDIBits may write after it.
+    let info: Vec<u8> = Vec.filled(40 + 1024, 0)
+    info[0] = 40
+    info[4] = side.to_u8()
+    // A negative height means the first row is the top one.
+    let h = 0u32.wrapping_sub(side.to_u32())
+    for i in 0..4u64 { info[8 + i] = ((h >> (i.to_u32() * 8)) & 255).to_u8() }
+    info[12] = 1
+    info[14] = 32
+    let px: Vec<u8> = Vec.filled(side * side * 4, 0)
+    if Win.bitmap_bits(dc, bitmap, 0, side.to_u32(), mut px, mut info, 0) != side.to_i32() { return .None }
+    .Some(px)
+}
+
+/// Turns the color and mask pixels of an icon into straight alpha RGBA.
+priv fn blend_icon(move color: Vec<u8>, mask: [u8]) -> Vec<u8> {
+    let px = move color
+    let n = px.len() / 4
+    let solid = false
+    for i in 0..n { if px[i * 4 + 3] != 0 { solid = true; break } }
+    for i in 0..n {
+        let b = px[i * 4]
+        px[i * 4] = px[i * 4 + 2]
+        px[i * 4 + 2] = b
+        // Old icons have no alpha channel; a white mask pixel means transparent.
+        if !solid { px[i * 4 + 3] = if mask[i * 4] == 0 { 255 } else { 0 } }
+    }
+    px
+}
+
+/// The shell's 48 pixel icon for a file, without the shortcut arrow.
+pub fn icon_of(path: str) -> Option<(u64, Vec<u8>)> needs { Win } {
+    if std.os.target() is .Windows {
+        // The shell loads icon handlers through COM. S_FALSE (already started) also needs a stop.
+        let com = Win.com_start(0, 2) >= 0
+        let out = shell_icon(path)
+        if com { Win.com_stop() }
+        return out
+    }
+    .None
+}
+
+priv fn shell_icon(path: str) -> Option<(u64, Vec<u8>)> needs { Win } {
+    let side: u64 = 48
+    let info: Vec<u8> = Vec.filled(696, 0)
+    // SHGFI_SYSICONINDEX: the index alone, so the arrow is not drawn over it.
+    if Win.file_info(wide(path.replace("/", "\\")), 0, mut info, 696, 0x4000) == 0 { return .None }
+    let index = u32_at(info, 8)
+    // IID_IImageList. The list is shared by the whole system and must not be released.
+    let iid: Vec<u8> = [0x26, 0x59, 0xEB, 0x46, 0x2E, 0x58, 0x17, 0x40, 0x9F, 0xDF, 0xE8, 0x99, 0x8D, 0xAA, 0x09, 0x50]
+    let list: Vec<u64> = [0]
+    if Win.image_list(2, iid, mut list) != 0 || list[0] == 0 { return .None }
+    let icon = Win.list_icon(list[0], index.to_i32(), 1)
+    if icon == 0 { return .None }
+    let out: Option<(u64, Vec<u8>)> = .None
+    let parts: Vec<u8> = Vec.filled(32, 0)
+    if Win.icon_info(icon, mut parts) != 0 {
+        let mask = u64_at(parts, 16)
+        let color = u64_at(parts, 24)
+        let dc = Win.screen_dc(0)
+        if color != 0 && bits_of(dc, color, side) is .Some(c) && bits_of(dc, mask, side) is .Some(m) { out = .Some((side, blend_icon(c, m))) }
+        let _ = Win.release_dc(0, dc)
+        let _ = Win.delete_object(mask)
+        if color != 0 { let _ = Win.delete_object(color) }
+    }
+    let _ = Win.destroy_icon(icon)
+    out
+}
+
+test "icon pixels become RGBA, with the mask as alpha for old icons" {
+    let mask: Vec<u8> = [0, 0, 0, 0, 255, 255, 255, 0]
+    assert blend_icon([1, 2, 3, 0, 4, 5, 6, 0], mask) == [3, 2, 1, 255, 6, 5, 4, 0]
+    assert blend_icon([1, 2, 3, 128, 4, 5, 6, 0], mask) == [3, 2, 1, 128, 6, 5, 4, 0]
 }
 
 test "UTF-16 text round trips" {

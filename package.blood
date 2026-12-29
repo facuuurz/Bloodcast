@@ -11,6 +11,8 @@ Package {
         Dep { name: "fuzzy", source: .Blood }
         Dep { name: "regex", source: .Blood }
         Dep { name: "lua", source: .Blood }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "svg", source: .Blood }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
@@ -41,6 +43,17 @@ Package {
             "ShellExecuteW",
             "FindWindowW",
             "PostMessageW",
+            "SHGetFileInfoW",
+            "SHGetImageList",
+            "ImageList_GetIcon",
+            "CoInitializeEx",
+            "CoUninitialize",
+            "GetIconInfo",
+            "DestroyIcon",
+            "GetDC",
+            "ReleaseDC",
+            "GetDIBits",
+            "DeleteObject",
             "memcpy",
             "free",
             "xcb_connect",
@@ -74,6 +87,6 @@ Package {
             "xcb_xfixes_select_selection_input",
         ]
         linux: Link { libs: ["xcb", "xcb-xfixes"] }
-        windows: Link { libs: ["user32", "shell32", "iphlpapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { libs: ["user32", "shell32", "iphlpapi", "gdi32", "ole32", "comctl32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

@@ -137,6 +137,7 @@ priv fn step(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, now: u64) needs 
     }
     if s.rebind { bind(mut s); s.rebind = false; s.refresh(true, now) }
     s.settle()
+    s.want_icons()
     if s.visible && (clicked || !s.desk.was_visible) { cmds.focus(field_id()) }
     s.desk.was_visible = s.visible
     if s.quit { cmds.quit() }
@@ -174,7 +175,7 @@ priv fn answer_door(door: Option<std.os.Fd>) needs { std.sys.Unix, std.sys.Fs } 
 
 priv fn line(name: str, ns: u64) -> str { "  $name  ${std.text.fmt_f64_fixed(ns.to_f64() / 1.0e6, 3)} ms\n" }
 
-priv fn bench() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn bench() needs { bloodcast.win.Win, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
     let s = State { places: bloodcast.paths.find() }
     s.register()
     let t0 = std.sys.Clock.now()
@@ -185,6 +186,12 @@ priv fn bench() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, 
     std.sys.Stdio.write_out("Bloodcast benchmark\n  applications  ${s.apps.len()}\n  files and folders  ${s.index.len()}\n")?
     std.sys.Stdio.write_out(line("list applications", t1 - t0))?
     std.sys.Stdio.write_out(line("index home folder", t2 - t1))?
+    let have: u64 = 0
+    let t3 = std.sys.Clock.now()
+    for a in s.apps { if bloodcast.app_icons.load(a, s.places.app_dirs) is .Some(_) { have += 1 } }
+    let t4 = std.sys.Clock.now()
+    std.sys.Stdio.write_out("  application icons  $have of ${s.apps.len()}\n")?
+    std.sys.Stdio.write_out(line("load one icon, on average", (t4 - t3) / std.num.max(s.apps.len(), 1)))?
     let cases: [(str, str); 6] = [("", "clip"), ("", "sys net"), ("", "128*4+2"), ("files", "main"), ("files", "read me"), ("extension", "md guide")]
     for c in cases {
         s.page = c.0.clone()
@@ -252,7 +259,12 @@ pub fn main() -> u8 {
                     s.desk.waiting -= 1
                     s.receive(move x, ui.WindowHost.now_ns())
                     s.settle()
+                    s.want_icons()
                     r.invalidate_all()
+                }
+                for p in move std.mem.take(mut s.pictures) {
+                    let slot = ui.WindowHost.image(s.desk.host, 0, p.rgba, p.side, p.side)
+                    let _ = s.icons.insert(p.id.clone(), slot.to_u32())
                 }
                 if std.os.target() is .Windows && s.desk.dressed && poll_clipboard(mut s, ui.WindowHost.now_ns()) && s.visible { r.invalidate_all() }
                 if s.desk.host == 0 {

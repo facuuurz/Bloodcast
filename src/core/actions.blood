@@ -330,6 +330,7 @@ pub fn State.receive(mut s: State, move d: bloodcast.worker.Done, now_ns: u64) n
         .Http { token, output } => accept(mut s, token, move output, now_ns)
         .Extension { token, output } => accept(mut s, token, move output, now_ns)
         .Opened { ok, what } => if !ok { s.say("Could not open ${one_line(what, 60)}", true, now_ns); s.visible = true }
+        .Icon(picture) => if move picture is .Some(p) { s.pictures.push(move p) }
         .Autostart { ok, on } => {
             if ok { s.settings.autostart = on; save_settings(mut s) } else { s.say("The system refused the change", true, now_ns) }
             s.refresh(true, now_ns)
@@ -421,4 +422,20 @@ pub fn State.wheel(mut s: State, by: f32) {
         return
     }
     s.sel = std.num.clamp(s.sel.to_i64() + n, 0, s.rows.len().to_i64() - 1).to_u64()
+}
+
+/// Asks for the icons of the applications on screen, once each. Only what is seen is loaded.
+pub fn State.want_icons(mut s: State) {
+    if !s.visible || !s.page.is_empty() { return }
+    for i in s.top..std.num.min(s.top + 12, s.rows.len()) {
+        if s.rows[i].act is .Launch(id) {
+            if s.icons.contains(id) { continue }
+            let _ = s.icons.insert(id.clone(), 0)
+            for a in s.apps {
+                if a.id != id { continue }
+                s.jobs.push(.Icon { app: bloodcast.apps.App { id: a.id.clone(), name: a.name.clone(), icon: a.icon.clone() }, dirs: s.places.app_dirs.clone() })
+                break
+            }
+        }
+    }
 }

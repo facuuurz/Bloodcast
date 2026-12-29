@@ -57,6 +57,10 @@ pub struct State {
 
     pub commands: Vec<Command> = []
     pub apps: Vec<bloodcast.apps.App> = []
+    /// Uploaded icon of each application asked for so far; 0 while loading or when it has none.
+    pub icons: Map<str, u32> = Map.new()
+    /// Pictures that arrived and still have to be uploaded.
+    pub pictures: Vec<bloodcast.app_icons.Picture> = []
     pub index: bloodcast.files.Index = bloodcast.files.Index.empty()
     pub indexed_ns: u64 = 0
     pub indexing: bool = false
