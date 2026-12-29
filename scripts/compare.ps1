@@ -76,8 +76,9 @@ choco install flow-launcher -y --no-progress | Select-Object -Last 3 | Write-Hos
 $flow = Get-ChildItem "$env:LOCALAPPDATA\FlowLauncher" -Filter "Flow.Launcher.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 $rows += Measure-Launcher "Flow Launcher" $flow.FullName "^Flow\.Launcher" $alt $flow.DirectoryName
 
-winget install --id Raycast.Raycast -e --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1 | Select-Object -Last 4 | Write-Host
-winget search raycast --accept-source-agreements --disable-interactivity 2>&1 | Select-Object -First 8 | Write-Host
+# Raycast for Windows ships through the Microsoft Store.
+winget install --id 9PFXXSHC64H3 --source msstore --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1 | Select-Object -Last 6 | Write-Host
+Get-AppxPackage *raycast* | Format-List Name, Version, InstallLocation | Out-String | Write-Host
 $ray = Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:LOCALAPPDATA\Raycast", "$env:ProgramFiles" -Filter "Raycast.exe" -Recurse -Depth 4 -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $ray) { $pkg = Get-AppxPackage *raycast* | Select-Object -First 1; if ($pkg) { $ray = Get-ChildItem $pkg.InstallLocation -Filter "Raycast*.exe" -Recurse | Select-Object -First 1 } }
 $rows += Measure-Launcher "Raycast" $ray.FullName "^Raycast" $alt $ray.DirectoryName
