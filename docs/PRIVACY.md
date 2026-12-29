@@ -8,7 +8,7 @@ Bloodcast has no account, no telemetry, no advertising and no update check. Its 
 
 | You do this | It contacts | It sends |
 |---|---|---|
-| Run **HTTP Request** | The address you typed | The request you typed |
+| Run **Send HTTP Request** | The address you typed | The request you typed |
 | Run a command of an extension that you enabled and gave a `net:` permission | Only the host named in that permission | What the extension puts in the address, usually what you typed |
 
 Extensions are off until you enable them, and each asks for its permissions first. The included GitHub extension sends the words you search for to `api.github.com`, where [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) applies. To stop it, open **Extensions** and disable it.
