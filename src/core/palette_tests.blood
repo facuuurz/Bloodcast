@@ -288,3 +288,68 @@ test "the wheel reaches the list and stops at both ends" {
         assert s.sel == s.rows.len() - 1
     }
 }
+
+test "local AI requires consent and review and never saves prompts" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        typed(mut s, "ai private text")
+        enter(mut s)
+        assert s.chat.queue.is_empty() && s.history.queries.is_empty() && s.home_query.is_empty()
+        enter(mut s)
+        assert s.page == "ai-settings"
+        enter(mut s)
+        assert s.settings.ai.enabled && fresh().settings.ai.enabled && s.chat.queue.is_empty()
+        s.go("", "translate to English Hola", 1)
+        enter(mut s)
+        assert s.query == "to English Hola" && s.chat.queue.is_empty() && s.history.queries.is_empty()
+        enter(mut s)
+        assert s.chat.queue.len() == 1 && s.chat.queue[0].input == "to English Hola"
+        assert s.chat.queue[0].system.contains("Translate") && !s.chat.queue[0].system.contains("Hola")
+        assert !std.sys.Fs.read_text("/c/settings.json")?.contains("Hola")
+        s.back(1)
+        assert !s.chat.busy && s.chat.abort == 1
+        assert !s.ai_receive(bloodcast.ai.Event { token: 1, text: "late" })
+        assert s.chat.answer.is_empty()
+    }
+}
+
+test "AI output is inert and copied only on request" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        s.settings.ai.enabled = true
+        s.go("ai", "Hello", 1)
+        enter(mut s)
+        let text = "https://example.invalid\n```sh\necho example\n```"
+        assert s.ai_receive(bloodcast.ai.Event { token: 1, text: text.clone() })
+        s.refresh(false, 1)
+        assert s.jobs.is_empty() && s.copy_out is .None
+        s.perform(.AI("code"), 1)
+        assert s.copy_out == .Some("echo example\n")
+        s.copy_out = .None
+        typed(mut s, "Again")
+        enter(mut s)
+        assert s.chat.queue[1].previous_answer == text
+        s.hide()
+        assert s.chat.answer.is_empty() && s.chat.previous_answer.is_empty()
+        s.private_copy = fingerprint(text)
+        s.clipped(text, 1)
+        assert s.clips.items.is_empty()
+    }
+}
+
+test "AI action picker, settings and chat render in each theme" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        s.settings.ai.enabled = true
+        for theme in ["dark", "light", "blood"] {
+            s.settings.theme = theme.clone()
+            for page in ["ai-settings", "ai", "ai"] {
+                s.go(page, "", 1)
+                let w = ui.Scene.open<Msg>(256, WIDTH + MARGIN * 2.0, HEIGHT + MARGIN * 2.0)
+                frame(s, mut w)
+                if page == "ai" { s.chat.answer = "# Hello\n```\n42\n```" }
+            }
+            s.chat.reset()
+        }
+    }
+}

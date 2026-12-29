@@ -30,6 +30,7 @@ pub enum Action {
     OpenPath { path: str }
     /// Start an installed application.
     Launch { id: str }
+    AI { op: str }
     ClipCopy { id: u64 }
     ClipPin { id: u64 }
     ClipDelete { id: u64 }

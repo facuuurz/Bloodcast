@@ -23,7 +23,7 @@ priv fn shell(s: State, now_ns: u64, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if s.desk.link.fd >= 0 { sh.fd(s.desk.link.fd, .X11) }
     if s.desk.door >= 0 { sh.fd(s.desk.door, .Knock) }
     if s.visible && s.is_live() { sh.every("second", std.time.millis(1000), .Second) }
-    if s.desk.waiting > 0 { sh.every("jobs", std.time.millis(12), .JobPoll) }
+    if s.desk.waiting > 0 || s.chat.busy { sh.every("jobs", std.time.millis(12), .JobPoll) }
     if s.toast_until > now_ns && s.visible { sh.at("toast", s.toast_until, .Wake) }
     for c in s.countdowns { if !c.done { sh.at("timer${c.id}", c.end_ns, .Wake) } }
 }
@@ -78,6 +78,10 @@ priv fn step(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, now: u64) needs 
     let clicked = m is .Click(_) || m is .Refocus || m is .Back
     match move m {
         .Typed(text) => {
+            if s.page == "ai" && (s.chat.busy || text.len() > 8192) {
+                s.say("Stop first or use at most 8192 bytes", true, now)
+                return
+            }
             s.query = text
             s.past = .None
             s.refresh(false, now)
@@ -127,10 +131,15 @@ priv fn step(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, now: u64) needs 
         .JobPoll => {}
         .Quit => s.quit = true
     }
+    if s.read_for_ai {
+        s.read_for_ai = false
+        let clip = read_clipboard(s.desk.host)
+        if clip.is_empty() || clip.len() > 8192 { s.say("Expected 1–8192 bytes of text", true, now) }
+        else { s.query = clip; s.refresh(false, now) }
+    }
     if s.copy_out is .Some(text) {
         let _ = ui.WindowHost.clipboard_write(s.desk.host, text)
-        // Bloodcast's own copies belong in the history too.
-        s.clipped(text, now)
+        if s.page == "ai" { s.private_copy = fingerprint(text) } else { s.clipped(text, now) }
         if std.os.target() is .Windows { s.desk.mark = bloodcast.win.clipboard_mark() }
         s.copy_out = .None
         s.hide()
@@ -231,12 +240,16 @@ pub fn main() -> u8 {
         s.desk.link = bloodcast.x11.connect()
         let _ = s.desk.link.watch_clipboard()
 
+        let requests = std.sync.Channel.unbounded<bloodcast.ai.Request>()
+        let events = std.sync.Channel.unbounded<bloodcast.ai.Event>()
+        let cancel = std.sync.Channel.unbounded<u64>()
         let jobs = std.sync.Channel.unbounded<bloodcast.worker.Job>()
         let guest = std.sync.Channel.unbounded<bloodcast.worker.Job>()
         let done = std.sync.Channel.unbounded<bloodcast.worker.Done>()
         let code: u8 = 0
         scope {
             // The person types these addresses, so plain HTTP and local servers are allowed.
+            let local_ai = fork { bloodcast.ai.serve(requests, events, cancel) }
             let one = fork { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { bloodcast.worker.serve(jobs, done) } }
             let two = fork { provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { bloodcast.worker.serve(jobs, done) } }
             // Extensions get their own thread and a client that refuses both.
@@ -248,6 +261,11 @@ pub fn main() -> u8 {
             // Linux is told about copies; Windows is asked, so the loop turns a little more often.
             if std.os.target() is .Windows { r.set_idle_wait_ms(400) }
             loop {
+                if s.chat.abort != 0 {
+                    let _ = cancel.send(s.chat.abort)
+                    s.chat.abort = 0
+                }
+                for q in move std.mem.take(mut s.chat.queue) { let _ = requests.send(move q) }
                 for j in move std.mem.take(mut s.jobs) {
                     s.desk.waiting += 1
                     let _ = if j is .Extension { .. } { guest.send(move j) } else { jobs.send(move j) }
@@ -255,6 +273,15 @@ pub fn main() -> u8 {
                 let more = r.next(mut s, { s, mut sh => shell(s, ui.WindowHost.now_ns(), mut sh) }, { _, s, mut v => draw(s, ui.WindowHost.now_ns(), mut v) }, { mut s, move m, mut cmds => if m is .Knock { answer_door(door) }; step(mut s, move m, mut cmds, ui.WindowHost.now_ns()) })
                 // `Cmds.quit` alone would only take effect at the next wake, up to a minute away.
                 if !more || s.quit { break }
+                let changed = false
+                while (events.try_recv()).ok() is .Some(e) {
+                    if s.ai_receive(move e) { changed = true }
+                }
+                if changed {
+                    s.refresh(true, ui.WindowHost.now_ns())
+                    s.settle()
+                    r.invalidate_all()
+                }
                 while (done.try_recv()).ok() is .Some(x) {
                     s.desk.waiting -= 1
                     s.receive(move x, ui.WindowHost.now_ns())
@@ -278,6 +305,9 @@ pub fn main() -> u8 {
                 }
             }
             r.close()
+            requests.close()
+            cancel.close()
+            local_ai.join_ok()
             jobs.close()
             guest.close()
             one.join_ok()
@@ -289,6 +319,9 @@ pub fn main() -> u8 {
             std.sys.Fs.close(move l) catch { std.sys.IoError {} => {} }
             std.sys.Fs.remove(socket_path()) catch { std.sys.IoError {} => {} }
         }
+        requests.release()
+        events.release()
+        cancel.release()
         jobs.release()
         guest.release()
         done.release()
