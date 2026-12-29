@@ -26,6 +26,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool SetSysColors(int n, int[] which, int[] colors);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, int b, string c, uint d);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, string l, uint flags, uint ms, out IntPtr result);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, uint which, out uint value, uint size);
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, uint which, ref uint value, uint size);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern uint PrivateExtractIconsW(string file, int index, int w, int h, IntPtr[] icons, uint[] ids, uint n, uint flags);
 }
@@ -116,8 +117,15 @@ if ($env:CI) {
   (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep -Seconds 1
 }
 
-# A plain window with the frame pkg/ui asks for, to know that this machine draws it and that
-# the check for a box would notice.
+# A plain window with the frame pkg/ui asks for, to know whether this machine draws it. Windows
+# leaves it out on machines like GitHub's, which have no GPU. There, "no box" only says that the
+# program itself draws none, and the frame has to be looked at on a real PC.
+$report.draws_frames = $false
+function Frame-Of($h) {
+  $c = [uint32]0; $b = [uint32]0
+  $x = [Win]::DwmGetWindowAttribute($h, 33, [ref]$c, 4); $y = [Win]::DwmGetWindowAttribute($h, 34, [ref]$b, 4)
+  "corners {0} (result {1:x}), border {2:x} (result {3:x})" -f $c, $x, $b, $y
+}
 if ($env:CI) {
   $f = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = "None"; StartPosition = "Manual"; BackColor = [System.Drawing.Color]::FromArgb(0xF2, 0xF2, 0xF2); ShowInTaskbar = $false; TopMost = $true }
   $f.SetBounds(200, 200, 400, 300); $f.Show()
@@ -125,7 +133,8 @@ if ($env:CI) {
   foreach ($i in 1..20) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }
   $r = New-Object Win+R; [void][Win]::GetWindowRect($f.Handle, [ref]$r)
   Shot "0-frame-of-windows"
-  Check "a window with the frame of Windows 11 is noticed ($hr)" (-not (Test-Clean ([pscustomobject]@{ X = $r.L; Y = $r.T; W = $r.Rt - $r.L; H = $r.B - $r.T; K = 1 })))
+  $report.draws_frames = -not (Test-Clean ([pscustomobject]@{ X = $r.L; Y = $r.T; W = $r.Rt - $r.L; H = $r.B - $r.T; K = 1 }))
+  Write-Host "info  this machine draws the frame of Windows 11: $($report.draws_frames). A window that asked for it ($hr) says: $(Frame-Of $f.Handle)"
   $f.Close(); [System.Windows.Forms.Application]::DoEvents()
 }
 
@@ -173,6 +182,7 @@ if ($env:CI) {
   $answer = [IntPtr]::Zero
   [void][Win]::SendMessageTimeoutW((Window), 0x1A, [IntPtr]::Zero, "ImmersiveColorSet", 2, 3000, [ref]$answer); Start-Sleep -Milliseconds 700
   Check "nor after the system colors change" (Test-Clean)
+  Write-Host "info  the launcher's window says: $(Frame-Of (Window))"
 }
 $a = Where-Window
 Drag 600 34 120 60; $b = Where-Window; Shot "13-moved"

@@ -2,7 +2,7 @@
 
 A native command launcher for Windows and Linux, written in [Blood](https://blood-lang.org). Press a shortcut, type a few letters, press Enter.
 
-No Electron, no browser engine, no bundled runtime: one 5.3 MB program that uses about 52 MB of memory while it waits.
+No Electron, no browser engine, no bundled runtime: one 5.4 MB program that uses about 52 MB of memory while it waits.
 
 ![Bloodcast](docs/images/home.jpg)
 
@@ -85,9 +85,9 @@ Same Windows Server 2025 virtual machine, one after another, 29 December 2026. T
 
 | | Bloodcast 0.1.0 | Flow Launcher 2.1.4 | Raycast 2.18.1 |
 |---|---|---|---|
-| Installed size | 5.3 MB | 345.7 MB | 558.1 MB |
-| Memory while hidden | 52 MB | 187 MB | not comparable, see caveats |
-| Start to usable window | 0.38 s | 2.69 s | not comparable, see caveats |
+| Installed size | 5.4 MB | 345.7 MB | 558.1 MB |
+| Memory while hidden | 52 MB | 252 MB | not comparable, see caveats |
+| Start to usable window | 0.28 s | 1.66 s | not comparable, see caveats |
 
 Search takes about 0.01 ms on the home list and 7 to 8 ms per keystroke over 99,466 files.
 

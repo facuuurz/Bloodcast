@@ -34,6 +34,8 @@ blood build bloodcast.main -o bloodcast
 
 All three run on every push. The desktop tests use a light background, because a dark one hides whatever is drawn around the panel by mistake.
 
+GitHub's Windows machines have no GPU, and Windows 11 leaves out its rounded frame there. A box caused by that frame shows only on a real PC, so look at one before a release.
+
 ## Icon
 
 `assets/bloodcast.svg` is the drawing, and `assets/bloodcast-small.svg` a simpler one for 32 pixels and less. `scripts/make-icon.sh` turns them into the `.ico` that `package.blood` puts into the Windows program.
