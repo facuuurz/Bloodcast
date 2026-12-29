@@ -43,10 +43,3 @@ jobs:
         with:
           name: windows-smoke
           path: smoke
-      - name: Picture
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          $a = [System.Drawing.Bitmap]::FromFile((Resolve-Path "smoke\12-applications.png"))
-          $m = New-Object IO.MemoryStream; $a.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-          Write-Host "PIC-BEGIN apps"; Write-Host ([Convert]::ToBase64String($m.ToArray(), 'InsertLineBreaks')); Write-Host "PIC-END"
