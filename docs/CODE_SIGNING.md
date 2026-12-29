@@ -1,6 +1,6 @@
 # Code signing policy
 
-**Status:** releases are not signed yet. Bloodcast is preparing its application to the SignPath Foundation. This page says how signing will work if it is accepted, and nothing here means that it was.
+**Status:** releases are not signed yet. Bloodcast applied to the SignPath Foundation on 29 December 2026 and is waiting for an answer. This page says how signing will work if it is accepted, and nothing here means that it was.
 
 Once accepted: Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Windows will then show SignPath Foundation as the publisher.
 
