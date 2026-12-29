@@ -1,0 +1,59 @@
+[
+  {
+    "name": "Bloodcast",
+    "version": "0.1.0",
+    "installed_mb": 5.3,
+    "processes": 1,
+    "process_names": "1x bloodcast",
+    "idle_working_set_mb": 51.7,
+    "idle_private_mb": 50.3,
+    "idle_cpu_percent": 0.0,
+    "windows_shown_at_idle": 0,
+    "ready_ms": 376,
+    "ready_ms_all": [
+      583,
+      331,
+      376,
+      384,
+      299
+    ]
+  },
+  {
+    "name": "Flow Launcher",
+    "version": "2.1.4",
+    "installed_mb": 345.7,
+    "processes": 1,
+    "process_names": "1x Flow.Launcher",
+    "idle_working_set_mb": 186.9,
+    "idle_private_mb": 65.4,
+    "idle_cpu_percent": 0.94,
+    "windows_shown_at_idle": 0,
+    "ready_ms": 2689,
+    "ready_ms_all": [
+      2689,
+      2831,
+      2655,
+      2629,
+      2702
+    ]
+  },
+  {
+    "name": "Raycast",
+    "version": "2.18.1.0+cb8091f1e1da4644e22aa3b61835701a8fa67e0d",
+    "installed_mb": 558.1,
+    "processes": 11,
+    "process_names": "1x conhost, 7x msedgewebview2, 1x node, 1x Raycast, 1x Raycast.UIAccess",
+    "idle_working_set_mb": 1022.7,
+    "idle_private_mb": 554.5,
+    "idle_cpu_percent": 0.94,
+    "windows_shown_at_idle": 1,
+    "ready_ms": 8912,
+    "ready_ms_all": [
+      8218,
+      8541,
+      9035,
+      8912,
+      9154
+    ]
+  }
+]
