@@ -40,6 +40,10 @@ pub fn load(app: bloodcast.apps.App, app_dirs: [str]) -> Option<Picture> needs {
         let (side, rgba) = bloodcast.win.icon_of(app.id)?
         return .Some(Picture { id: app.id.clone(), side, rgba })
     }
+    from_theme(app, app_dirs)
+}
+
+priv fn from_theme(app: bloodcast.apps.App, app_dirs: [str]) -> Option<Picture> needs { std.sys.Fs } {
     let name = app.icon
     if name.is_empty() { return .None }
     if name.starts_with("/") { return decode(app.id, name) }
@@ -59,19 +63,19 @@ pub fn load(app: bloodcast.apps.App, app_dirs: [str]) -> Option<Picture> needs {
 }
 
 test "icons are found by name, sized, and cannot leave the theme" {
-    provide { std.sys.MemFs, bloodcast.win.Win } {
+    provide { std.sys.MemFs } {
         let app = bloodcast.apps.App { id: "a", name: "A", icon: "paint" }
         let dirs: Vec<str> = ["/usr/share/applications"]
-        assert load(app, dirs) is .None
+        assert from_theme(app, dirs) is .None
         let _ = try std.sys.Fs.make_dir_all("/usr/share/icons/hicolor/scalable/apps")
         let _ = try std.sys.Fs.make_dir_all("/usr/share/pixmaps")
         let _ = try std.sys.write_text("/usr/share/icons/hicolor/scalable/apps/paint.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\" fill=\"#ff0000\"/></svg>")
-        let .Some(p) = load(app, dirs) else { assert false; return }
+        let .Some(p) = from_theme(app, dirs) else { assert false; return }
         assert p.side == SIDE && p.rgba.len() == SIDE * SIDE * 4 && p.rgba[0] == 255 && p.rgba[1] == 0 && p.rgba[3] == 255
         app.icon = "../apps/paint"
-        assert load(app, dirs) is .None
+        assert from_theme(app, dirs) is .None
         let _ = try std.sys.write_text("/usr/share/pixmaps/broken.png", "not a picture")
         app.icon = "broken"
-        assert load(app, dirs) is .None
+        assert from_theme(app, dirs) is .None
     }
 }

@@ -28,7 +28,7 @@ blood build bloodcast.main -o bloodcast
 
 | Command | Checks |
 |---|---|
-| `blood test` | 59 tests: every tool, the ranking, the keyboard rules, storage, the extension sandbox, and one frame of every page in every theme |
+| `blood test` | 61 tests: every tool, the ranking, the keyboard rules, storage, the extension sandbox, and one frame of every page in every theme |
 | `scripts/linux-smoke.sh ./bloodcast` | The real program on a virtual X11 desktop, driven by the keyboard |
 | `pwsh -File scripts/windows-smoke.ps1` | The same on a Windows desktop |
 
