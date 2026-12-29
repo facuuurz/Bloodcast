@@ -19,7 +19,6 @@ pub enum Msg {
     /// Another `bloodcast` process asked for the window.
     Knock
     Second
-    ClipPoll
     JobPoll
     Wake
     Quit
@@ -76,7 +75,21 @@ priv fn fit(mut v: ui.View<Msg>, text: str, font: ui.Font, room: f32) -> str {
     ""
 }
 
-/// A key cap such as `↵` or `Ctrl`.
+/// The Enter key cap. Drawn, because the ↵ glyph is tiny or missing in some system fonts.
+priv fn enter_cap(mut v: ui.View<Msg>, key: str, t: bloodcast.look.Palette) {
+    let box = v.style(ui.Style { bg: .Some(t.key), radius: 5.0, pad: ui.Insets.xy(4.0, 3.0) })
+    v.row(key, ui.Box { w: .Fixed(22.0), h: .Fixed(20.0), style: box }) { mut v =>
+        v.canvas_static("e", ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+            let st = ui.canvas.StrokeStyle { width: 1.3, ink: t.muted }
+            c.line(ui.canvas.Pt { x: 11.0, y: 3.4 }, ui.canvas.Pt { x: 11.0, y: 8.2 }, st)
+            c.line(ui.canvas.Pt { x: 11.0, y: 8.2 }, ui.canvas.Pt { x: 3.0, y: 8.2 }, st)
+            c.line(ui.canvas.Pt { x: 3.0, y: 8.2 }, ui.canvas.Pt { x: 5.6, y: 5.6 }, st)
+            c.line(ui.canvas.Pt { x: 3.0, y: 8.2 }, ui.canvas.Pt { x: 5.6, y: 10.8 }, st)
+        }
+    }
+}
+
+/// A key cap such as `Ctrl`.
 priv fn cap(mut v: ui.View<Msg>, key: str, label: str, t: bloodcast.look.Palette) {
     let box = v.style(ui.Style { bg: .Some(t.key), radius: 5.0, pad: ui.Insets.xy(6.0, 0.0) })
     let ink = v.style(type_of(11.0, ui.FACE_MEDIUM, t.muted))
@@ -266,16 +279,16 @@ priv fn footer(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, now_ns:
                 if !(r.pin is .None) || !(r.drop is .None) { v.spacer("g2", .Fixed(6.0), .Fixed(1.0)) }
                 v.text("al", r.alt_verb, muted)
                 cap(mut v, "a1", "Ctrl", t)
-                cap(mut v, "a2", "↵", t)
+                enter_cap(mut v, "a2", t)
             }
             if !(r.act is .None) {
                 if !(r.pin is .None) || !(r.drop is .None) || !r.alt_verb.is_empty() { v.spacer("g3", .Fixed(6.0), .Fixed(1.0)) }
                 v.text("rl", r.verb, strong)
-                cap(mut v, "r1", "↵", t)
+                enter_cap(mut v, "r1", t)
             }
         } else if !s.detail.is_empty() {
             v.text("rl", "Copy", strong)
-            cap(mut v, "r1", "↵", t)
+            enter_cap(mut v, "r1", t)
         }
     }
 }

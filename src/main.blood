@@ -19,7 +19,6 @@ priv fn shell(s: State, now_ns: u64, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.on_change { info => .Focus(info.focused) }
     if s.desk.link.fd >= 0 { sh.fd(s.desk.link.fd, .X11) }
     if s.desk.door >= 0 { sh.fd(s.desk.door, .Knock) }
-    if std.os.target() is .Windows { sh.every("clip", std.time.millis(400), .ClipPoll) }
     if s.visible && s.is_live() { sh.every("second", std.time.millis(1000), .Second) }
     if s.desk.waiting > 0 { sh.every("jobs", std.time.millis(12), .JobPoll) }
     if s.toast_until > now_ns && s.visible { sh.at("toast", s.toast_until, .Wake) }
@@ -40,6 +39,18 @@ priv fn read_clipboard(host: u64) -> str needs { ui.WindowHost } {
     let n = ui.WindowHost.clipboard_read(host, mut buf)
     if n == 0 || n > bloodcast.store.CLIP_MAX_BYTES { return "" }
     std.text.from_utf8_lossy(buf.view_of()[0..n])
+}
+
+/// Windows only: records a copy made by another program. Comparing a counter costs nothing, and
+/// staying out of the message loop means a hidden window never redraws for it.
+priv fn poll_clipboard(mut s: State, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, bloodcast.win.Win } {
+    let mark = bloodcast.win.clipboard_mark()
+    if mark == s.desk.mark { return false }
+    let first = s.desk.mark == 0
+    s.desk.mark = mark
+    if first { return false }
+    s.clipped(read_clipboard(s.desk.host), now)
+    true
 }
 
 /// Registers the configured shortcut. When another program holds it, tries common alternatives
@@ -96,13 +107,6 @@ priv fn step(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, now: u64) needs 
                 }
             }
             if copied { s.clipped(read_clipboard(s.desk.host), now) }
-        }
-        .ClipPoll => {
-            let mark = bloodcast.win.clipboard_mark()
-            if mark != s.desk.mark {
-                if s.desk.mark != 0 { s.clipped(read_clipboard(s.desk.host), now) }
-                s.desk.mark = mark
-            }
         }
         .Second => {
             if is_system(s.page) {
@@ -223,6 +227,8 @@ pub fn main() -> u8 {
             s.jobs.push(.Apps(s.places_copy()))
             let r = ui.app.Runner.open<ui.app.Main, Msg>()
             r.set_quit_policy(.Explicit)
+            // Linux is told about copies; Windows is asked, so the loop turns a little more often.
+            if std.os.target() is .Windows { r.set_idle_wait_ms(400) }
             loop {
                 for j in move std.mem.take(mut s.jobs) {
                     s.desk.waiting += 1
@@ -236,6 +242,7 @@ pub fn main() -> u8 {
                     s.settle()
                     r.invalidate_all()
                 }
+                if std.os.target() is .Windows && s.desk.dressed && poll_clipboard(mut s, ui.WindowHost.now_ns()) && s.visible { r.invalidate_all() }
                 if s.desk.host == 0 {
                     s.desk.host = r.window_handle(ui.app.MAIN)
                     if s.desk.host == 0 { code = 2; break }
