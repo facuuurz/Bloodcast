@@ -255,7 +255,12 @@ pub fn main() -> u8 {
                 let more = r.next(mut s, { s, mut sh => shell(s, ui.WindowHost.now_ns(), mut sh) }, { _, s, mut v => draw(s, ui.WindowHost.now_ns(), mut v) }, { mut s, move m, mut cmds => if m is .Knock { answer_door(door) }; step(mut s, move m, mut cmds, ui.WindowHost.now_ns()) })
                 // `Cmds.quit` alone would only take effect at the next wake, up to a minute away.
                 if !more || s.quit { break }
-                while (done.try_recv()).ok() is .Some(x) {
+                // Waiting for the window happens in a C call, which keeps this thread's place in the
+                // task pool. On a machine with one core that is the only place there is, and the
+                // workers would never start. Waiting on the channel gives it up for a moment.
+                let next = if s.desk.waiting > 0 { done.recv_timeout(2_000_000).ok() } else { done.try_recv().ok() }
+                while move next is .Some(x) {
+                    next = done.try_recv().ok()
                     s.desk.waiting -= 1
                     s.receive(move x, ui.WindowHost.now_ns())
                     s.settle()
