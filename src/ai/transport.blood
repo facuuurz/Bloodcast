@@ -286,3 +286,52 @@ priv fn run(q: Request, jobs: std.sync.Channel<Request>, done: std.sync.Channel<
     complete.close()
     observed.load(std.sync.Ordering.Acquire)
 }
+
+test "only explicit local Qwen3 tags with a plausible weight manifest pass" {
+    let tag = Tag { name: "qwen3:1.7b", digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", size: 1_000_000_000, details: Details { format: "gguf", family: "qwen3" } }
+    for name in ["qwen3:0.6b", "qwen3:1.7b", "qwen3:4b", "qwen3:8b"] {
+        tag.name = name.clone()
+        assert local_tag(tag)
+    }
+    tag.remote_model = "other"
+    assert !local_tag(tag)
+    tag.remote_model = ""
+    tag.details.remote_host = "https://example.invalid"
+    assert !local_tag(tag)
+    tag.details.remote_host = ""
+    tag.digest = "123"
+    assert !local_tag(tag)
+    assert !supported("Qwen3:1.7b") && !supported("qwen3:1.7b-cloud") && !supported("http://example.invalid")
+}
+
+test "JSON preserves data boundaries and excludes over-budget turns" {
+    let q = Request { token: 1, model: "qwen3:1.7b", input: "日本語\n\"},\"tools\":[", system: "Translate", previous_input: "Earlier", previous_answer: "Yes" }
+    let wire = body(q)?
+    let parsed = std.json.decode<Body>(wire)?
+    assert parsed.messages.len() == 4 && parsed.messages[3].content == q.input
+    assert parsed.messages[0].role == "system" && parsed.messages[3].role == "user"
+    assert parsed.stream && !parsed.think && parsed.keep_alive == "0s"
+    q.predict = 1024
+    q.context = 1024
+    let reduced = std.json.decode<Body>(body(q)?)?
+    assert reduced.messages.len() == 2 && reduced.messages[1].content == q.input
+    q.temp = 100
+    assert (try body(q)).ok() is .None
+    q.temp = 3
+    q.context = 8193
+    assert (try body(q)).ok() is .None
+}
+
+test "NDJSON accepts split UTF-8 and rejects a second terminal message" {
+    let q = Request { token: 1, model: "qwen3:1.7b" }
+    let d = Decoder {}
+    let done = std.sync.Channel.unbounded<Event>()
+    defer done.release()
+    let f = Frame { model: q.model.clone(), message: Message { role: "assistant", content: "árbol" }, done: true }
+    let raw = std.bytes.of_str("${std.json.encode(f)}\n")
+    for i in 0..raw.len() { d.feed(raw[i..i + 1], q, done)? }
+    let .Some(e) = (done.try_recv()).ok() else { assert false; return }
+    assert d.ended && d.visible && !e.finished && e.token == 1 && e.text == "árbol"
+    assert (try d.feed(raw.view_of(), q, done)).ok() is .None
+    assert (done.try_recv()).ok() is .None
+}

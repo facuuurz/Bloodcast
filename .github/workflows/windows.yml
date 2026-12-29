@@ -1,7 +1,7 @@
 name: windows
 on:
   push:
-    branches: [main]
+    branches: [main, feature/bloodcast-ai]
   workflow_dispatch:
 jobs:
   build:
@@ -35,6 +35,10 @@ jobs:
       - name: Unit tests
         shell: pwsh
         run: blood test
+      - name: Build isolated AI test entry
+        run: blood build bloodcast.ai.harness.main -o ai-harness.exe
+      - name: AI integration with simulated Ollama
+        run: python scripts/ai-integration.py ./ai-harness.exe
       - name: Run it on the desktop
         shell: pwsh
         run: pwsh -File scripts/windows-smoke.ps1
