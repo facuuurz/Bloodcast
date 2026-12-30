@@ -1,0 +1,28 @@
+name: Record Bloodcast AI trailer footage
+on:
+  push:
+    branches: [demo/bloodcast-ai-trailer]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BLOOD_CC: clang-19
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install launcher build and capture tools
+        run: |
+          bash scripts/ci-linux-setup.sh
+          sudo apt-get install -y -q ffmpeg
+      - name: Compile the current launcher
+        run: blood build bloodcast.main -o bloodcast
+      - name: Capture synthetic requests against a real local Qwen3
+        run: bash scripts/record-ai-demo.sh ./bloodcast trailer-capture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bloodcast-ai-real-footage
+          path: trailer-capture
+          retention-days: 7
