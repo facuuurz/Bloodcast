@@ -1,0 +1,283 @@
+/// Private, in-memory state. Only LocalAI preferences are serializable.
+namespace bloodcast
+
+pub struct Session {
+    pub queue: Vec<bloodcast.ai.Request> = []
+    pub abort: u64 = 0
+    pub serial: u64 = 0
+    pub busy: bool = false
+    pub probing: bool = false
+    pub status: str = "Not tested"
+    pub models: Vec<str> = []
+    pub mode: str = ""
+    pub prompt: str = ""
+    pub input: str = ""
+    pub answer: str = ""
+    pub previous_input: str = ""
+    pub previous_answer: str = ""
+    pub error: str = ""
+}
+
+pub fn Session.reset(mut a: Session) {
+    a.input = ""
+    a.answer = ""
+    a.previous_input = ""
+    a.previous_answer = ""
+    a.error = ""
+    a.mode = ""
+    a.prompt = ""
+}
+
+pub fn fingerprint(text: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) }
+
+pub fn quick_ai(q: str) -> Option<str> {
+    let n = q.find(" ") ?? q.len()
+    if n > 9 { return .None }
+    match std.text.lower(q[0..n]) {
+        "ai" | "ask" => .Some("Chat")
+        "translate" => .Some("Translate")
+        "rewrite" => .Some("Rewrite Text")
+        "grammar" => .Some("Fix Grammar")
+        "explain" => .Some("Explain Code")
+        "summarize" => .Some("Brief Summary")
+        _ => .None
+    }
+}
+
+priv fn risky(text: str) -> bool {
+    let t = std.text.lower(text)
+    for mark in ["password", "passwd", "contraseña", "pwd=", "secret", "private key", "bearer ", "token", "api_key", "api-key", "apikey", "api key", "sk-", "ghp_", "github_pat_", "akia", "://", "server=", "accountkey=", "authorization:"] {
+        if t.contains(mark) { return true }
+    }
+    false
+}
+
+/// Hide whole suspect lines, including multiline keys. Never substitute environment variables.
+priv fn masked(text: str) -> str {
+    let out = ""
+    let key = false
+    for line in text.split("\n") {
+        if !out.is_empty() { out.push("\n") }
+        let lower = std.text.lower(line)
+        if lower.contains("begin ") && lower.contains("private key") { key = true }
+        if key || risky(line) { out.push("[hidden]") } else { out.push(line) }
+        if lower.contains("end ") && lower.contains("private key") { key = false }
+    }
+    out
+}
+
+priv fn wrap_ai(text: str) -> str {
+    let out = ""
+    let width: u64 = 0
+    for c in text.chars() {
+        let u: u32 = c
+        if u == 10 { out.push("\n"); width = 0; continue }
+        if u == 9 { out.push("    "); width += 4; continue }
+        if u < 32 || (u >= 127 && u <= 159) || (u >= 8234 && u <= 8238) || (u >= 8294 && u <= 8297) { continue }
+        if width >= 78 || (width >= 68 && u == 32) { out.push("\n"); width = 0 }
+        width += if u >= 0x1100 { 2 } else { 1 }
+        out.push_char(c)
+    }
+    out
+}
+
+priv fn choice(op: str, title: str, tag: str) -> Row {
+    Row { id: op.clone(), icon: .Star, tint: .Purple, title: title.clone(), tag: tag.clone(), verb: "Select", act: .AI(op.clone()) }
+}
+
+priv fn preferences_ai(s: State) -> Output {
+    let g = s.settings.ai
+    let a = s.chat
+    let out = Output {}
+    out.rows.push(choice("toggle", "Enable Local AI", if g.enabled { "On" } else { "Off" }))
+    if !g.enabled {
+        out.rows.push(Row { icon: .Shield, title: "Off by default", sub: "No requests or downloads" })
+        return out
+    }
+    out.rows.push(choice("test", "Test Connection", "127.0.0.1:11434"))
+    out.rows.push(Row { icon: .Network, title: a.status.clone(), sub: "Connection status" })
+    out.rows.push(choice("model", "Selected Model", g.model))
+    out.rows.push(choice("chat", "Open Bloodcast AI", "Local"))
+    if a.models.is_empty() {
+        out.rows.push(Row { icon: .Globe, title: "Install Ollama from ollama.com", sub: "Then run ollama pull qwen3:1.7b and test" })
+    }
+    out.rows.push(choice("language", "Translation Target / Preferred Language", g.language))
+    out.rows.push(choice("length", "Response Length", "${g.predict} tokens"))
+    out.rows.push(choice("temp", "Temperature", "${g.temp} / 10"))
+    out.rows.push(choice("context", "Context Length", "${g.context} tokens"))
+    out.rows.push(choice("timeout", "Request Timeout", "${g.timeout_s} s"))
+    out.rows.push(choice("keep", "Keep Model Loaded", if g.keep { "Yes" } else { "No" }))
+    out.rows.push(choice("privacy", "Allow Manual Clipboard Review", if g.allow_clipboard { "On" } else { "Off" }))
+    out.rows.push(choice("clear", "Clear Conversation", "Memory only"))
+    out.rows.push(Row { icon: .Shield, title: "Privacy", sub: "No chat history. Secret detection can miss data." })
+    out
+}
+
+pub fn ai_view(s: State) -> Output {
+    let g = s.settings.ai
+    let a = s.chat
+    if a.busy {
+        return Output { rows: [Row { icon: .Power, tint: .Red, title: if a.probing { "Checking Ollama…" } else { "Generating locally…" }, tag: g.model.clone(), act: .AI("stop"), verb: "Stop" }], detail: wrap_ai(a.answer) }
+    }
+    if s.page == "ai-settings" { return preferences_ai(s) }
+    if !g.enabled { return Output { rows: [choice("settings", "Enable local AI in Settings", "Off")] } }
+    if !s.query.trim().is_empty() {
+        if s.query.len() > 8192 { return Output.hint_only("Use at most 8192 bytes") }
+        let warn = risky(s.query)
+        let r = Row { icon: if warn { .Warn } else { .Shield }, tint: if warn { .Orange } else { .Teal }, title: if warn { "Possible secret • review before sending" } else if a.mode.is_empty() { "Chat" } else { a.mode.clone() }, tag: g.model.clone(), act: .AI(if warn { "mask" } else { "send" }), verb: if warn { "Hide" } else { "Send" }, alt: if warn { .AI("send") } else { .None }, alt_verb: if warn { "Send as is" } else { "" }, drop: .AI("new") }
+        return Output { rows: [r], detail: wrap_ai(s.query) }
+    }
+    if !a.error.is_empty() {
+        return Output { rows: [choice("retry", a.error, "Retry"), choice("settings", "AI Settings", "Local"), choice("new", "New Conversation", "")], hint: a.error.clone() }
+    }
+    if !a.answer.is_empty() {
+        let r = Row { icon: .Star, tint: .Purple, title: "Local  /  ${a.mode}", tag: g.model.clone(), verb: "Copy", act: .AI("copy"), alt: .AI("retry"), alt_verb: "Retry", drop: .AI("new") }
+        if code_block(a.answer) is .Some(_) { r.pin = .AI("code") }
+        return Output { rows: [r], detail: wrap_ai(a.answer) }
+    }
+    let out = Output {}
+    if !a.mode.is_empty() {
+        out.rows.push(Row { icon: .Text, title: a.mode.clone(), sub: "Type above, then review before sending", tag: g.model.clone() })
+        if g.allow_clipboard { out.rows.push(choice("clipboard", "Review Clipboard", "Never sent automatically")) }
+        out.rows.push(choice("new", "All Actions", "Esc"))
+        return out
+    }
+    out.rows.push(choice("Chat", "Chat", g.model))
+    out.rows.push(choice("settings", "AI Settings", "Local"))
+    if g.allow_clipboard { out.rows.push(choice("clipboard", "Review Clipboard", "Check for secrets")) }
+    for t in g.templates { out.rows.push(choice("custom:${t.name}", t.name, "Custom")) }
+    for task in ["Translate", "Fix Grammar", "Improve Writing", "Make Professional", "Make Casual", "Make Shorter", "Make Longer", "Simplify Text", "Rewrite Text", "Generate Email", "Generate Commit Message", "Brief Summary", "Detailed Summary", "Key Points", "List Tasks", "Explain for Beginners", "Explain Code", "Find Bugs", "Suggest Code Improvements", "Comment Code", "Document Code", "Explain Error", "Convert Code to the Requested Language"] {
+        out.rows.push(choice(task, task, if task == "Translate" { g.language.clone() } else { "Local" }))
+    }
+    out
+}
+
+priv fn code_block(text: str) -> Option<str> {
+    let parts = text.split("```")
+    if parts.len() < 3 { return .None }
+    let start = parts[1].find("\n") catch { _ => return .None }
+    .Some(parts[1][start + 1..parts[1].len()].clone())
+}
+
+pub fn State.stop_ai(mut s: State) {
+    if !s.chat.busy { return }
+    s.chat.abort = s.chat.serial
+    s.chat.queue = []
+    s.chat.busy = false
+    if s.chat.probing { s.chat.status = "Stopped" }
+    s.chat.answer = ""
+}
+
+pub fn State.ai_receive(mut s: State, move e: bloodcast.ai.Event) -> bool {
+    if !s.settings.ai.enabled || !s.chat.busy || e.token != s.chat.serial { return false }
+    if s.chat.probing {
+        s.chat.models = move e.models
+        s.chat.status = if e.error.is_empty() { e.text.clone() } else { e.error.clone() }
+    } else if !e.error.is_empty() {
+        s.chat.error = e.error.clone()
+        s.chat.answer = ""
+    } else {
+        s.chat.answer.push(e.text)
+    }
+    if e.finished { s.chat.busy = false }
+    true
+}
+
+priv fn request_ai(mut s: State, op: str) {
+    let g = s.settings.ai
+    if !g.enabled || s.chat.busy { return }
+    let probe = op == "test"
+    if op == "send" {
+        if s.query.trim().is_empty() || s.query.len() > 8192 { return }
+        if s.chat.mode.is_empty() { s.chat.mode = "Chat" }
+        if s.chat.mode == "Chat" && !s.chat.answer.is_empty() {
+            s.chat.previous_input = s.chat.input.clone()
+            s.chat.previous_answer = clip_text(s.chat.answer, 16000)
+        }
+        s.chat.input = s.query.clone()
+        s.query = ""
+    }
+    if !probe && s.chat.input.is_empty() { return }
+    s.chat.serial += 1
+    s.chat.busy = true
+    s.chat.probing = probe
+    s.chat.error = ""
+    s.chat.answer = ""
+    let pair = bloodcast.ai.messages(s.chat.mode, g.language, s.chat.input, s.chat.prompt)
+    s.chat.queue.push(bloodcast.ai.Request { token: s.chat.serial, model: g.model.clone(), probe, system: pair.0.clone(), input: pair.1.clone(), previous_input: s.chat.previous_input.clone(), previous_answer: s.chat.previous_answer.clone(), timeout_s: g.timeout_s, context: g.context, predict: g.predict, temp: g.temp, keep: g.keep })
+}
+
+pub fn State.ai_action(mut s: State, op: str, now: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if op == "quick" {
+        let q = s.query.trim()
+        let mode = quick_ai(q) ?? "Chat"
+        let n = q.find(" ") ?? q.len()
+        let text = q[n..q.len()].trim().clone()
+        s.query = ""
+        s.chat.reset()
+        if !text.is_empty() || std.text.lower(q) != "ai" { s.chat.mode = mode }
+        s.go("ai", if s.settings.ai.enabled { text } else { "" }, now)
+        return
+    }
+    if op == "settings" { s.chat.reset(); s.go("ai-settings", "", now); return }
+    if op == "chat" { s.go("ai", "", now); return }
+    if s.chat.busy && op != "stop" && op != "toggle" { return }
+    if !s.settings.ai.enabled && op != "toggle" { return }
+    let changed = false
+    match op {
+        "test" | "retry" | "send" => request_ai(mut s, op)
+        "stop" => { s.stop_ai(); s.query = s.chat.input.clone() }
+        "mask" => s.query = masked(s.query)
+        "clipboard" => if s.settings.ai.allow_clipboard { s.read_for_ai = true }
+        "privacy" => { s.settings.ai.allow_clipboard = !s.settings.ai.allow_clipboard; changed = true }
+        "copy" => s.copy_out = .Some(s.chat.answer.clone())
+        "code" => s.copy_out = code_block(s.chat.answer)
+        "new" | "clear" => { s.stop_ai(); s.chat.reset(); s.query = "" }
+        "toggle" => {
+            s.stop_ai()
+            s.chat.reset()
+            s.chat.models = []
+            s.chat.status = "Not tested"
+            s.settings.ai.enabled = !s.settings.ai.enabled
+            changed = true
+        }
+        "model" => {
+            let n = s.chat.models.len()
+            if n == 0 { s.say("Test connection to find installed models", true, now); return }
+            let next: u64 = 0
+            for i in 0..n { if s.chat.models[i] == s.settings.ai.model { next = (i + 1) % n } }
+            s.settings.ai.model = s.chat.models[next].clone()
+            s.chat.reset()
+            changed = true
+        }
+        "language" => {
+            s.settings.ai.language = match s.settings.ai.language { "English" => "Spanish", "Spanish" => "Portuguese", "Portuguese" => "French", "French" => "German", _ => "English" }
+            changed = true
+        }
+        "length" => { s.settings.ai.predict = match s.settings.ai.predict { 128 => 512, 512 => 1024, _ => 128 }; changed = true }
+        "temp" => { s.settings.ai.temp = match s.settings.ai.temp { 0 => 3, 3 => 7, _ => 0 }; changed = true }
+        "keep" => { s.settings.ai.keep = !s.settings.ai.keep; changed = true }
+        "context" => { s.settings.ai.context = match s.settings.ai.context { 1024 => 2048, 2048 => 4096, 4096 => 8192, _ => 1024 }; changed = true }
+        "timeout" => { s.settings.ai.timeout_s = match s.settings.ai.timeout_s { 30 => 90, 90 => 180, _ => 30 }; changed = true }
+        _ => {
+            s.chat.reset()
+            s.chat.mode = op.clone()
+            if op.starts_with("custom:") {
+                for t in s.settings.ai.templates {
+                    if op == "custom:${t.name}" { s.chat.prompt = t.prompt.replace("{{input}}", "the user message"); break }
+                }
+            }
+        }
+    }
+    if changed { save_settings(mut s) }
+    s.refresh(changed, now)
+}
+
+test "AI review hides likely credentials without splitting Unicode" {
+    assert masked("Hola 世界\npassword=demo\nOK") == "Hola 世界\n[hidden]\nOK"
+    assert !masked("-----BEGIN PRIVATE KEY-----\nexample\n-----END PRIVATE KEY-----").contains("example")
+    assert risky("Bearer abc") && risky("API_KEY=x") && risky("Server=data")
+    assert wrap_ai("Olá\0世界") == "Olá世界"
+    assert quick_ai("airplane") is .None
+    assert quick_ai("ask hello") == .Some("Chat")
+}

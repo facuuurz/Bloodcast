@@ -1,8 +1,13 @@
 name: windows
 on:
   push:
-    branches: [main]
+    branches: [main, feature/bloodcast-ai]
   workflow_dispatch:
+    inputs:
+      real_ai:
+        description: Download Ollama and Qwen3 0.6B for a disposable local inference test
+        type: boolean
+        default: false
 jobs:
   build:
     runs-on: windows-latest
@@ -35,6 +40,10 @@ jobs:
       - name: Unit tests
         shell: pwsh
         run: blood test
+      - name: Build isolated AI test entry
+        run: blood build bloodcast.ai.harness.main -o ai-harness.exe
+      - name: AI integration with simulated Ollama
+        run: python scripts/ai-integration.py ./ai-harness.exe
       - name: Run it on the desktop
         shell: pwsh
         run: pwsh -File scripts/windows-smoke.ps1
@@ -43,3 +52,11 @@ jobs:
         with:
           name: windows-smoke
           path: smoke
+      - name: Optional Windows CPU inference with Qwen3 0.6B
+        if: >-
+          (github.event_name == 'workflow_dispatch' && inputs.real_ai) ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/feature/bloodcast-ai' &&
+           contains(github.event.head_commit.message, '[real-windows]'))
+        timeout-minutes: 15
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/ai-real-ci.ps1

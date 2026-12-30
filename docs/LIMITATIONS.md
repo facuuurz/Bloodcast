@@ -40,3 +40,7 @@ Blood had been public for seven days when this was written. Version 0.0.26 is pr
 * **The search field** selects text with the keyboard only. The mouse places the cursor. That is how fields of `pkg/ui` work.
 * **Screen readers** are not supported on Linux by `pkg/ui`.
 * **Interface language** is English only.
+
+## Bloodcast AI
+
+The connection test detects a responding service. An absent installation and a stopped daemon look alike. Local inference needs enough RAM for a separate model process. The UI retains one prior chat turn when it fits and displays the latest response. Formatting is deliberately limited. Copy Code selects the first complete fenced block. Templates are managed in settings.json. Models can invent facts and misread control tokens, especially at 0.6B. Review all output. [Security boundaries](AI-SECURITY.md) and [measurements](AI-BENCHMARKS.md).

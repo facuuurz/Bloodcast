@@ -2,9 +2,17 @@
 
 A native command launcher for Windows and Linux, written in [Blood](https://blood-lang.org). Press a shortcut, type a few letters, press Enter.
 
-No Electron, no browser engine, no bundled runtime: one 5.4 MB program that uses about 52 MB of memory while it waits.
+No Electron, no browser engine, no bundled runtime: one small native program. See [benchmarks](docs/BENCHMARKS.md) for measurements of the launcher before local AI was added.
 
 ![Bloodcast](docs/images/home.jpg)
+
+## Optional local AI
+
+Available in the current source and CI builds. Existing release archives may predate this feature.
+
+[Guía paso a paso para Windows en español](docs/AI-WINDOWS-ES.md)
+
+[Bloodcast AI](docs/AI.md) uses a separately installed Ollama and Qwen3. It starts off. Enable it in Settings → AI, test the connection and select an installed model. Try `ai What is Docker?`. Press Enter to review, then Enter again to send. See [privacy](docs/AI-SECURITY.md) before pasting private data.
 
 ## What it does
 

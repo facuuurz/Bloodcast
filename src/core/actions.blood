@@ -13,7 +13,7 @@ priv fn warn_unsaved(mut s: State, ok: bool, what: str) {
     s.toast_until = std.u64.MAX / 2
 }
 
-priv fn save_settings(mut s: State) needs { std.sys.Fs } {
+pub fn save_settings(mut s: State) needs { std.sys.Fs } {
     let ok = bloodcast.store.save(s.settings_path(), s.settings)
     warn_unsaved(mut s, ok, "settings")
 }
@@ -79,6 +79,7 @@ pub fn State.reload_extensions(mut s: State) needs { std.sys.Fs } {
 
 /// Opens a page, or the home list when `id` is empty.
 pub fn State.go(mut s: State, id: str, query: str, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    if s.page == "ai" || s.page == "ai-settings" { s.stop_ai() }
     if s.page.is_empty() { s.home_query = s.query.clone() }
     s.page = id.clone()
     s.query = query.clone()
@@ -103,6 +104,13 @@ pub fn is_system(id: str) -> bool {
 
 /// Escape: close the page, then clear the query, then hide the window.
 pub fn State.back(mut s: State, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    if s.page == "ai" && (!s.chat.mode.is_empty() || !s.query.is_empty() || !s.chat.answer.is_empty()) {
+        s.stop_ai()
+        s.chat.reset()
+        s.query = ""
+        s.refresh(false, now_ns)
+        return
+    }
     if !s.page.is_empty() {
         let up = if s.page.starts_with("consent:") { "extensions" } else { "" }
         let q = if up.is_empty() { s.home_query.clone() } else { "" }
@@ -121,7 +129,17 @@ pub fn State.back(mut s: State, now_ns: u64) needs { std.sys.Clock, std.sys.Rand
     s.hide()
 }
 
-pub fn State.hide(mut s: State) { s.visible = false }
+pub fn State.hide(mut s: State) {
+    s.visible = false
+    s.stop_ai()
+    s.chat.reset()
+    s.read_for_ai = false
+    if s.page == "ai" || (s.page.is_empty() && quick_ai(s.query.trim()) is .Some(_)) {
+        s.query = ""
+        s.detail = ""
+        s.rows = []
+    }
+}
 
 /// Shows the window on a clean home list.
 pub fn State.show(mut s: State, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
@@ -140,8 +158,9 @@ priv fn copy(mut s: State, text: str, what: str, now_ns: u64) {
 /// Does what `act` says. `now_ns` is the UI clock.
 pub fn State.perform(mut s: State, act: Action, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
     let now_s = std.sys.Clock.wall().ns / 1_000_000_000
-    if !(act is .None) && !s.query.trim().is_empty() && !(act is .HistoryClear) && s.page.is_empty() { s.history.asked(s.query); save_history(mut s) }
+    if s.page.is_empty() && !(act is .AI(_)) && !(act is .None) && !s.query.trim().is_empty() && !(act is .HistoryClear) && quick_ai(s.query.trim()) is .None { s.history.asked(s.query); save_history(mut s) }
     match act {
+        .AI(op) => s.ai_action(op, now_ns)
         .None => {}
         .Open { id, query } => {
             if s.page.is_empty() && !id.is_empty() { s.history.note(id, now_s); save_history(mut s) }
@@ -361,6 +380,8 @@ priv fn accept(mut s: State, token: u64, move output: Output, now_ns: u64) needs
 /// Records what another program copied.
 pub fn State.clipped(mut s: State, text: str, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
     let now_s = std.sys.Clock.wall().ns / 1_000_000_000
+    if !s.private_copy.is_empty() && fingerprint(text) == s.private_copy { return }
+    if s.page == "ai" && s.visible { return }
     if !s.clips.add(text, now_s, s.settings.clipboard_limit) { return }
     save_clips(mut s)
     if s.visible && s.page == "clipboard" { s.refresh(true, now_ns) }

@@ -1,8 +1,13 @@
 name: linux
 on:
   push:
-    branches: [main]
+    branches: [main, feature/bloodcast-ai]
   workflow_dispatch:
+    inputs:
+      real_ai:
+        description: Download Ollama and Qwen3 0.6B for local inference tests on this runner
+        type: boolean
+        default: false
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -15,6 +20,10 @@ jobs:
         run: bash scripts/ci-linux-setup.sh
       - name: Unit tests
         run: blood test
+      - name: Build isolated AI test entry
+        run: blood build bloodcast.ai.harness.main -o ai-harness
+      - name: AI integration with simulated Ollama
+        run: python3 scripts/ai-integration.py ./ai-harness
       - name: Package
         run: bash scripts/package-linux.sh
       - name: Run it on a virtual desktop
@@ -32,3 +41,6 @@ jobs:
         with:
           name: linux-smoke
           path: /tmp/bloodcast-smoke.*/*.png
+      - name: Optional local model integration
+        if: github.event_name == 'workflow_dispatch' && inputs.real_ai
+        run: bash scripts/ai-real-ci.sh

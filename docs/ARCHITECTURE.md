@@ -75,3 +75,12 @@ Each typed word must match. A word that starts a word of the title counts most, 
 ## Starting other programs
 
 Programs start from an argument list, never through a shell. `Exec=` lines of desktop entries are split by the rules of their specification. Paths that begin with a dash are refused, so a file name cannot become an option.
+
+## Local inference
+
+A fourth worker blocks on a dedicated channel. Only an explicit test or submission can enqueue a request. The launcher polls events while a request is active and redraws once per batch. The existing search and extension queues are separate.
+
+* `src/ai/session.blood` owns the palette actions, private review, previous turn and serial numbers. A hidden or cancelled session ignores stale replies.
+* `src/ai/transport.blood` validates local models and streams UTF-8 NDJSON over Blood's single-hop HTTP client. An active-only watcher checks cancellation every 20 ms. Closing the jobs channel interrupts pending work.
+* `src/ai/harness.blood` is a separate test entry point. It cannot be launched through a palette action.
+* Only preferences and user-authored templates live under `settings.json` → `ai`. No model text becomes an Action, URL or path.

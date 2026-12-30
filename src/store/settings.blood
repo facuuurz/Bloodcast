@@ -10,7 +10,25 @@ pub struct Alias { pub command: str, pub alias: str }
 pub struct Decision { pub id: str, pub enabled: bool = false, pub granted: Vec<str> = [] }
 
 @derive(std.Json, Eq)
+pub struct Template { pub name: str, pub prompt: str }
+
+@derive(std.Json, Eq)
+pub struct LocalAI {
+    pub enabled: bool = false
+    pub model: str = "qwen3:1.7b"
+    pub language: str = "English"
+    pub predict: u64 = 512
+    pub temp: u64 = 3
+    pub context: u64 = 4096
+    pub keep: bool = false
+    pub allow_clipboard: bool = true
+    pub timeout_s: u64 = 90
+    pub templates: Vec<Template> = []
+}
+
+@derive(std.Json, Eq)
 pub struct Settings {
+    pub ai: LocalAI = LocalAI {}
     pub theme: str = "dark"
     pub shortcut: str = "alt+space"
     pub clipboard_limit: u64 = 200

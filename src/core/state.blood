@@ -36,6 +36,9 @@ pub struct Desk {
 }
 
 pub struct State {
+    pub chat: Session = Session {}
+    pub private_copy: str = ""
+    pub read_for_ai: bool = false
     pub desk: Desk = Desk {}
     pub places: bloodcast.paths.Places
     pub exe: str = ""
@@ -117,6 +120,8 @@ pub fn State.command(s: State, id: str) -> Option<u64> {
 }
 
 pub fn State.placeholder(s: State) -> str {
+    if s.page == "ai-settings" { return "Local AI settings" }
+    if s.page == "ai" && !s.chat.mode.is_empty() { return "${s.chat.mode}  /  Type or paste text…" }
     if s.page.is_empty() { return "Search apps and commands…" }
     if s.command(s.page) is .Some(i) { s.commands[i].ask.clone() } else { "Type to filter…" }
 }
@@ -227,6 +232,10 @@ priv fn home(mut s: State, now: std.time.Timestamp) -> Output {
     let now_s = now.ns / 1_000_000_000
     let q = s.query.trim()
     let out = Output {}
+    if !s.settings.disabled.contains("ai") && quick_ai(q) is .Some(mode) {
+        out.rows.push(Row { id: "ai", icon: .Star, tint: .Purple, title: mode.clone(), sub: "Bloodcast AI", tag: if s.settings.ai.enabled { "Local" } else { "Off" }, verb: "Review", act: .AI("quick") })
+        return out
+    }
     if q.is_empty() {
         for id in s.history.recent(5) {
             if s.command(id) is .Some(i) {
@@ -540,6 +549,7 @@ priv fn settings(mut s: State) -> Output {
     let g = s.settings
     let rows: Vec<Row> = [
         Row { icon: .Palette, tint: .Pink, title: "Theme", sub: "Dark, Light or Blood", tag: bloodcast.shortcut.pretty(g.theme), verb: "Next Theme", act: .SetTheme }
+        Row { icon: .Star, tint: .Purple, title: "AI", sub: "Ollama on this device", tag: on_off(g.ai.enabled), act: .Open { id: "ai-settings", query: "" } }
         Row { icon: .Key, tint: .Blue, title: "Global Shortcut", sub: if s.shortcut_ok { "Type a new one here, such as ctrl+shift+space" } else { "Another program holds this one. Type a different one" }, tag: bloodcast.shortcut.pretty(g.shortcut), verb: "Change", act: .None }
         Row { icon: .Clipboard, tint: .Orange, title: "Clipboard History Limit", sub: "Pinned entries never expire", tag: "${g.clipboard_limit} entries", verb: "Change Limit", act: .SetClipLimit }
         Row { icon: .Power, tint: .Green, title: "Start With the System", sub: "Runs in the background after you sign in", tag: on_off(g.autostart), verb: "Change", act: .SetAutostart }
@@ -635,6 +645,7 @@ pub fn State.compute(mut s: State, now_ns: u64) -> Output needs { std.sys.Clock,
             if out.rows.is_empty() { out.hint = "No past searches" }
             out
         }
+        "ai" | "ai-settings" => ai_view(s)
         "settings" => settings(mut s)
         _ => {
             if s.page.starts_with("consent:") { return consent(s, s.page[8..s.page.len()].clone()) }

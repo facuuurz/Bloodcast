@@ -8,6 +8,7 @@ Bloodcast has no account, no telemetry, no advertising and no update check. Its 
 
 | You do this | It contacts | It sends |
 |---|---|---|
+| Enable local AI and submit a reviewed request | The local Ollama server on 127.0.0.1:11434 | The prompt and relevant previous turn |
 | Run **Send HTTP Request** | The address you typed | The request you typed |
 | Run a command of an extension that you enabled and gave a `net:` permission | Only the host named in that permission | What the extension puts in the address, usually what you typed |
 
@@ -25,6 +26,8 @@ Settings, command and search history, notes, the place of the window, and the te
 |---|---|
 | Windows | `%APPDATA%\Bloodcast` |
 | Linux | `~/.config/bloodcast` and `~/.local/share/bloodcast` |
+
+Local AI is disabled by default. Bloodcast never stores AI conversation text in its settings or search history. Ollama is installed separately and has its own configuration and logging. Copied text can be retained by other clipboard tools. See [AI security](AI-SECURITY.md).
 
 File search reads the names in your home folder and keeps the list in memory only.
 

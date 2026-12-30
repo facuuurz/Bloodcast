@@ -59,6 +59,7 @@ pub fn builtins() -> Vec<Command> {
         Command { id: "extensions", title: "Manage Extensions", group: .Bloodcast, icon: .Puzzle, tint: .Purple, words: "plugins permissions enable disable reload", ask: "Filter extensions…" }
         Command { id: "commands", title: "Command Preferences", group: .Bloodcast, icon: .Star, tint: .Yellow, words: "hide disable alias", ask: "Filter commands…" }
         Command { id: "searches", title: "Search History", group: .Bloodcast, icon: .Search, tint: .Gray, words: "recent queries", ask: "Filter past searches…" }
+        Command { id: "ai", title: "Bloodcast AI", group: .Bloodcast, icon: .Star, tint: .Purple, words: "local ollama chat translate summarize rewrite grammar explain", ask: "Ask a question or select an action…" }
         Command { id: "settings", title: "Settings", group: .Bloodcast, icon: .Gear, tint: .Gray, words: "preferences theme shortcut startup configure", ask: "Filter settings, or type a new shortcut" }
     ]
 }

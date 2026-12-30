@@ -28,7 +28,7 @@ blood build bloodcast.main -o bloodcast
 
 | Command | Checks |
 |---|---|
-| `blood test` | 66 tests: every tool, the ranking, the keyboard rules, dragging, storage, the extension sandbox, and one frame of every page in every theme |
+| `blood test` | Tests cover every tool, the ranking, the keyboard rules, dragging, storage, the extension sandbox, and one frame of every page in every theme |
 | `scripts/linux-smoke.sh ./bloodcast` | The real program on a virtual X11 desktop, driven by the keyboard and the mouse, with and without a compositor |
 | `pwsh -File scripts/windows-smoke.ps1` | The same on a Windows desktop. On CI, also every theme at 100 % and 150 %, and the icon inside the program |
 
@@ -39,3 +39,7 @@ GitHub's Windows machines have no GPU, and Windows 11 leaves out its rounded fra
 ## Icon
 
 `assets/bloodcast.svg` is the drawing, and `assets/bloodcast-small.svg` a simpler one for 32 pixels and less. `scripts/make-icon.sh` turns them into the `.ico` that `package.blood` puts into the Windows program.
+
+## Local AI
+
+No extra dependencies are needed to build the launcher. See [AI testing](AI-TESTING.md) for the separate test executable, Python fixtures and optional real inference. Production archives contain neither the test server nor model files.
