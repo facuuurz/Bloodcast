@@ -1,7 +1,7 @@
 name: linux
 on:
   push:
-    branches: [main, feature/bloodcast-ai]
+    branches: [main, feature/bloodcast-ai, feature/ai-byok-0.3]
   workflow_dispatch:
     inputs:
       real_ai:

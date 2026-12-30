@@ -1,13 +1,13 @@
 name: release
 on:
   push:
-    branches: [main]
+    branches: [main, feature/ai-byok-0.3]
     tags: ["v*"]
 permissions:
   contents: read
 jobs:
   plan:
-    if: github.ref_type == 'tag' || contains(github.event.head_commit.message, '[release]')
+    if: github.ref_name == 'feature/ai-byok-0.3' || github.ref_type == 'tag' || contains(github.event.head_commit.message, '[release]')
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -74,6 +74,7 @@ jobs:
           name: linux
           path: dist/*.tar.gz
   publish:
+    if: github.ref_name != 'feature/ai-byok-0.3'
     needs: [plan, windows, linux]
     permissions:
       contents: write
