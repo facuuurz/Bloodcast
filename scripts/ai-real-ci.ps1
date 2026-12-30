@@ -44,5 +44,17 @@ finally {
         $server.Kill($true)
         $server.WaitForExit()
     }
-    Remove-Item -LiteralPath $work -Recurse -Force
+    if ($server) { $server.Dispose() }
+    # WaitForExit only waits for the parent. Child runners can still hold DLLs.
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        if (!(Test-Path -LiteralPath $work)) { break }
+        try {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop
+            break
+        }
+        catch {
+            if ($attempt -eq 29) { throw }
+            Start-Sleep -Milliseconds 500
+        }
+    }
 }
