@@ -48,6 +48,7 @@ priv struct Tags { models: Vec<Tag> }
 priv struct Info { @std.Json(rename: "general.architecture") architecture: str }
 @derive(std.Json)
 priv struct Show {
+    template: str = ""
     details: Details
     model_info: Info
     capabilities: Vec<str>
@@ -82,7 +83,7 @@ priv struct Body {
 }
 
 priv fn supported(name: str) -> bool {
-    name == "qwen3:0.6b" || name == "qwen3:1.7b" || name == "qwen3:4b" || name == "qwen3:8b"
+    name == "qwen3:0.6b" || name == "qwen3:1.7b" || name == "qwen3:4b" || name == "qwen3:4b-instruct" || name == "qwen3:8b"
 }
 
 priv fn native_details(d: Details) -> bool {
@@ -96,6 +97,12 @@ priv fn local_tag(t: Tag) -> bool {
         if !(b >= 'a' && b <= 'f' || b >= '0' && b <= '9') { return false }
     }
     native_details(t.details) && t.remote_host.is_empty() && t.remote_model.is_empty()
+}
+
+/// A closing tag in a *previous* assistant turn does not close the final prefill.
+priv fn forced_reasoning(template: str) -> bool {
+    let blocks = template.split("<think>")
+    blocks.len() > 1 && !blocks[blocks.len() - 1].contains("</think>") && !template.contains("$.IsThinkSet")
 }
 
 priv fn verified(s: Show) -> bool {
@@ -222,6 +229,7 @@ priv fn perform(q: Request, done: std.sync.Channel<Event>, tok: std.tasks.Cancel
     let raw = exchange(.Tags, q, done, tok)?
     let tags = std.json.decode<Tags>(raw) catch { _ => fail Problem { reason: BAD } }
     if tags.models.len() > 4096 { fail Problem { reason: BIG } }
+    let incompatible = false
     let seen: Vec<str> = []
     for tag in tags.models {
         if !supported(tag.name) || (!q.probe && tag.name != q.model) { continue }
@@ -231,7 +239,17 @@ priv fn perform(q: Request, done: std.sync.Channel<Event>, tok: std.tasks.Cancel
         let probe = Request { token: q.token, model: tag.name.clone(), timeout_s: q.timeout_s, probe: true }
         let info = exchange(.Show, probe, done, tok)?
         let show = std.json.decode<Show>(info) catch { _ => continue }
-        if verified(show) { result.models.push(tag.name.clone()) }
+        if !verified(show) { continue }
+        // Some Ollama tags have a mandatory reasoning prefill even with think=false.
+        // Never replace a selected model or download weights implicitly.
+        if forced_reasoning(show.template) {
+            incompatible = true
+            continue
+        }
+        result.models.push(tag.name.clone())
+    }
+    if incompatible && result.models.is_empty() {
+        fail Problem { reason: "Requires thinking. Try qwen3:4b-instruct or qwen3:1.7b." }
     }
     if q.probe {
         if result.models.is_empty() { result.text = "Connected · no verified local Qwen3" }
@@ -334,4 +352,11 @@ test "NDJSON accepts split UTF-8 and rejects a second terminal message" {
     assert d.ended && d.visible && !e.finished && e.token == 1 && e.text == "árbol"
     assert (try d.feed(raw.view_of(), q, done)).ok() is .None
     assert (done.try_recv()).ok() is .None
+}
+
+test "reasoning checks distinguish assistant prefill from earlier turns" {
+    assert forced_reasoning("<think>{{ .Thinking }}</think>\nassistant\n<think>\n{{ end }}")
+    assert !forced_reasoning("assistant\n{{ if $.IsThinkSet }}<think>\n</think>{{ end }}")
+    assert !forced_reasoning("assistant\n")
+    assert supported("qwen3:4b-instruct") && !supported("qwen3:4b-instruct-cloud")
 }

@@ -9,3 +9,5 @@
 | Inaccurate answer | Try a larger local model and delimit code with backticks. Check the result before using it. |
 | Slow first answer | The model loads on demand. Keep Model Loaded can reduce warm-up time at the expense of memory. |
 | Return to ordinary search | Use Escape twice from the response. Disable local AI under Settings → AI. |
+
+If a model requires thinking despite think=false, use `ollama pull qwen3:4b-instruct` or select a compatible 1.7B tag. Test the connection again. The original model is left intact.

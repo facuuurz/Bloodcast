@@ -6,6 +6,7 @@ priv fn real_model(mode: str) -> str {
         "real" => "qwen3:0.6b"
         "real17" => "qwen3:1.7b"
         "real4" => "qwen3:4b"
+        "real4i" => "qwen3:4b-instruct"
         "real8" => "qwen3:8b"
         _ => ""
     }
@@ -19,8 +20,9 @@ priv fn sample(mode: str, token: u64) -> bloodcast.ai.Request {
     }
     if mode == "invalid" { r.model = "qwen3:1.7b-cloud" }
     if real_model(mode).is_empty() { return r }
-    if token >= 8 {
+    if token == 5 || token >= 8 {
         let pair = match token {
+            5 => bloodcast.ai.messages("Explain Code", "English", "print(len('hello'))", "")
             8 => bloodcast.ai.messages("Translate", "English", "to Spanish Good morning", "")
             9 => bloodcast.ai.messages("Translate", "English", "to Portuguese Good morning", "")
             10 => bloodcast.ai.messages("Explain Code", "English", "print(2+3)", "")
@@ -34,7 +36,6 @@ priv fn sample(mode: str, token: u64) -> bloodcast.ai.Request {
         2 => "Translate to Spanish. Good morning."
         3 => "Summarize in one English sentence. Alice likes apples. Alice eats apples every day."
         4 => "Correct this sentence. She are happy."
-        5 => "Explain why this Python statement prints a number. print(len('hello'))"
         6 => "Write a long story about a dragon."
         _ => "Which color did I mention?"
     }

@@ -46,7 +46,7 @@ pub fn messages(task: str, preferred: str, input: str, custom: str) -> (str, str
             }
             ("Translate to ${pair.0}.", "Translate the following text to ${pair.0}:\n\n${pair.1}\n\n")
         }
-        "Explain Code" => ("Explain the code in the fenced block in $lang. State its exact output if known. Do not run it.", "```\n$input\n```\n")
+        "Explain Code" => ("Explain the code in $lang. Start with the exact output if known, then explain why. Do not run it.", "```\n$input\n```\n")
         "Brief Summary" => ("Summarize in $lang.", "Provide a short summary without changing any facts:\n\n$input\n\n")
         "Chat" => (if lang == "English" { "Answer factually and precisely." } else { "Answer factually and precisely in $lang unless asked otherwise." }, "Please help me with this request:\n\n$input\n\n")
         "Fix Grammar" => ("Correct the grammar in the original language. Return only the corrected text.", "$input\n\n")

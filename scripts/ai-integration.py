@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-REAL_MODES = {"qwen3:0.6b": "real", "qwen3:1.7b": "real17", "qwen3:4b": "real4", "qwen3:8b": "real8"}
+REAL_MODES = {"qwen3:0.6b": "real", "qwen3:1.7b": "real17", "qwen3:4b": "real4", "qwen3:4b-instruct": "real4i", "qwen3:8b": "real8"}
 MODEL = "qwen3:1.7b"
 DETAILS = {"format": "gguf", "family": "qwen3"}
 TAG = {"name": MODEL, "model": MODEL, "size": 10**9, "digest": "a"*64, "details": DETAILS}
@@ -76,6 +76,8 @@ class Handler(BaseHTTPRequestHandler):
             show = dict(SHOW)
             if case == "remote":
                 show["remote_model"] = "qwen3:1.7b-cloud"
+            if case == "forced_thinking":
+                show["template"] = "assistant\n<think>\n"
             if case == "incompatible":
                 show["capabilities"] = ["embedding"]
             return self.reply(encoded(show))
@@ -176,7 +178,7 @@ def invoke(exe, mode, reject=False, timeout=20):
 
 def simulated(exe):
     with mock() as server:
-        for case in ("probe", "invalid", "cloud", "missing", "unverified", "remote", "incompatible",
+        for case in ("probe", "invalid", "cloud", "missing", "unverified", "remote", "incompatible", "forced_thinking",
                      "redirect", "400", "404", "429", "500", "503", "malformed", "utf8", "empty",
                      "after_done", "oversize", "mismatch", "interrupted", "timeout", "fragmented",
                      "cancel", "stress"):
@@ -187,7 +189,7 @@ def simulated(exe):
             output = invoke(exe, mode, case not in ("probe", "fragmented", "cancel", "stress"), 60)
             if case == "probe":
                 assert {"/api/version", "/api/tags", "/api/ps"} <= set(server.calls)
-            if case in ("cloud", "missing", "unverified", "remote", "incompatible", "invalid", "probe"):
+            if case in ("cloud", "missing", "unverified", "remote", "incompatible", "forced_thinking", "invalid", "probe"):
                 assert "/api/chat" not in server.calls
             else:
                 count = {"stress": 100, "cancel": 50}.get(case, 1)

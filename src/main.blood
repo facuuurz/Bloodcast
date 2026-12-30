@@ -11,6 +11,12 @@ priv const USAGE: str = "Bloodcast, a native command launcher written in Blood
   bloodcast --version
 "
 
+/// The only queued job before first show is the app list. Its result can wait in
+/// the channel until the first desktop event, including the shortcut itself.
+priv fn poll_workers(s: State) -> bool {
+    s.chat.busy || (s.desk.waiting > 0 && (s.visible || s.shows > 0))
+}
+
 priv fn shell(s: State, now_ns: u64, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let size = ui.Size { w: WIDTH + MARGIN * 2.0, h: HEIGHT + MARGIN * 2.0 }
     // The window is created hidden and only shown once its hints are set.
@@ -23,7 +29,7 @@ priv fn shell(s: State, now_ns: u64, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     if s.desk.link.fd >= 0 { sh.fd(s.desk.link.fd, .X11) }
     if s.desk.door >= 0 { sh.fd(s.desk.door, .Knock) }
     if s.visible && s.is_live() { sh.every("second", std.time.millis(1000), .Second) }
-    if s.desk.waiting > 0 || s.chat.busy { sh.every("jobs", std.time.millis(12), .JobPoll) }
+    if poll_workers(s) { sh.every("jobs", std.time.millis(12), .JobPoll) }
     if s.toast_until > now_ns && s.visible { sh.at("toast", s.toast_until, .Wake) }
     for c in s.countdowns { if !c.done { sh.at("timer${c.id}", c.end_ns, .Wake) } }
 }
@@ -327,4 +333,16 @@ pub fn main() -> u8 {
         done.release()
         return code
     }
+}
+
+test "startup app enumeration never schedules a hidden polling timer" {
+    let s = State { places: bloodcast.paths.Places { home: "/h", config: "/c", data: "/d", app_dirs: [], app_ext: ".desktop", autostart: "/c/auto" } }
+    s.desk.waiting = 1
+    assert !poll_workers(s)
+    s.visible = true
+    assert poll_workers(s)
+    s.desk.waiting = 0
+    assert !poll_workers(s)
+    s.chat.busy = true
+    assert poll_workers(s)
 }

@@ -33,7 +33,9 @@ No hace falta repetir la descarga cada vez. Si no conecta, comprobá que Ollama 
 |---|---:|
 | qwen3:0.6b | 523 MB |
 | qwen3:1.7b | 1,4 GB |
-| qwen3:4b | 2,5 GB |
+| qwen3:4b-instruct | 2,5 GB |
 | qwen3:8b | 5,2 GB |
 
 La memoria RAM necesaria varía según el modelo, el contexto y el equipo. En equipos con poca memoria probá 0.6B o reducí Context Length. El modelo pequeño puede equivocarse, incluso en preguntas simples.
+
+Si querés probar la variante de 4B, usá `ollama pull qwen3:4b-instruct`. Volvé a Test Connection y elegí ese modelo. La etiqueta genérica qwen3:4b puede incluir una plantilla que obliga a generar razonamiento antes de contestar. Bloodcast omite esa variante si detecta la incompatibilidad. Nunca cambia de modelo ni inicia otra descarga sin tu intervención.
