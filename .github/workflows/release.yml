@@ -1,11 +1,28 @@
 name: release
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
 jobs:
+  plan:
+    if: github.ref_type == 'tag' || contains(github.event.head_commit.message, '[release]')
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^    version: "\(.*\)"/\1/p' package.blood)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "$tag"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
   windows:
+    needs: plan
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -19,7 +36,13 @@ jobs:
       - name: Build and check
         shell: pwsh
         run: |
-          $name = "bloodcast-$("${{ github.ref_name }}".TrimStart('v'))-windows-x86_64"
+          blood test
+          if ($LASTEXITCODE) { exit 1 }
+          blood build bloodcast.ai.harness.main -o ai-harness.exe
+          if ($LASTEXITCODE) { exit 1 }
+          python scripts/ai-integration.py ./ai-harness.exe
+          if ($LASTEXITCODE) { exit 1 }
+          $name = "bloodcast-$("${{ needs.plan.outputs.tag }}".TrimStart('v'))-windows-x86_64"
           New-Item -ItemType Directory -Force "dist\$name" | Out-Null
           blood build bloodcast.main -o "dist\$name\bloodcast.exe"
           Copy-Item -Recurse extensions, licenses, LICENSE, README.md, THIRD-PARTY.md, assets\bloodcast.ico "dist\$name"
@@ -31,6 +54,7 @@ jobs:
           name: windows
           path: "*.zip"
   linux:
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -38,6 +62,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash scripts/ci-linux-setup.sh
+      - run: blood test
+      - run: blood build bloodcast.ai.harness.main -o ai-harness
+      - run: python3 scripts/ai-integration.py ./ai-harness
       - run: bash scripts/package-linux.sh
       - run: |
           mkdir -p /tmp/unpacked && tar -xzf dist/*.tar.gz -C /tmp/unpacked --strip-components 1
@@ -47,7 +74,9 @@ jobs:
           name: linux
           path: dist/*.tar.gz
   publish:
-    needs: [windows, linux]
+    needs: [plan, windows, linux]
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +89,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
-          # The release may already exist: creating it on the GitHub page is what makes the tag.
-          gh release view "${{ github.ref_name }}" > /dev/null 2>&1 || gh release create "${{ github.ref_name }}" --title "Bloodcast ${{ github.ref_name }}" --notes-file ../docs/RELEASE_NOTES.md
-          gh release upload "${{ github.ref_name }}" * --clobber
+          tag="${{ needs.plan.outputs.tag }}"
+          # Main-branch release requests must create a new tag and release.
+          # A manually created tag may have an existing release awaiting assets.
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+              echo "Release tag $tag already exists; refusing to overwrite it." >&2
+              exit 1
+            fi
+            gh release create "$tag" * --target "$GITHUB_SHA" --title "Bloodcast $tag" --notes-file ../docs/RELEASE_NOTES.md
+          elif gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" *
+          else
+            gh release create "$tag" * --verify-tag --title "Bloodcast $tag" --notes-file ../docs/RELEASE_NOTES.md
+          fi

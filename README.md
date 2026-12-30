@@ -8,7 +8,7 @@ No Electron, no browser engine, no bundled runtime: one small native program. Se
 
 ## Optional local AI
 
-Available in the current source and CI builds. Existing release archives may predate this feature.
+Available starting in v0.2.0. Older release archives do not include local AI.
 
 [Guía paso a paso para Windows en español](docs/AI-WINDOWS-ES.md)
 
@@ -43,7 +43,7 @@ SmartScreen shows this message for programs that have no signature and that few 
 First check that your download is the one published here. In PowerShell, compare this with the line for the same file in `SHA256SUMS.txt`, next to the download:
 
 ```powershell
-Get-FileHash .\bloodcast-0.1.0-windows-x86_64.zip
+Get-FileHash .\bloodcast-0.2.0-windows-x86_64.zip
 ```
 
 If they match, unpack it, start `bloodcast.exe`, choose **More info** and then **Run anyway**. If they do not match, delete the file.

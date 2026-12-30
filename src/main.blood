@@ -336,7 +336,7 @@ pub fn main() -> u8 {
         match first {
             "" => {}
             "--show" => show = true
-            "--version" => { let _ = try std.sys.Stdio.write_out("bloodcast 0.1.0\n"); return 0 }
+            "--version" => { let _ = try std.sys.Stdio.write_out("bloodcast 0.2.0\n"); return 0 }
             "bench" => { bench() catch { _ => return 1 }; return 0 }
             "check" => {
                 let problem = provide { http.ClientFetch(http.ClientFetchConfig.default()) } { bloodcast.ext.lint(if args.len() > 1 { args[1].clone() } else { "." }) }
