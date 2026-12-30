@@ -16,6 +16,21 @@ pub struct Desk {
     /// Jobs sent to workers and not answered yet.
     pub waiting: u64 = 0
     pub was_visible: bool = false
+    /// The launcher's window on Windows, or 0.
+    pub hwnd: u64 = 0
+    /// Nothing blends the window with the desktop, so it is cut to the panel and has no shadow.
+    pub flat: bool = false
+    /// The window is being dragged.
+    pub moving: bool = false
+    /// It lost the keyboard while being dragged.
+    pub lost: bool = false
+    /// Where the window was when it was taken hold of.
+    pub from_x: f32 = 0.0
+    pub from_y: f32 = 0.0
+    /// From the pointer to the window's corner while dragging on X11, and pixels per point there.
+    pub grip_x: f32 = 0.0
+    pub grip_y: f32 = 0.0
+    pub scale: f32 = 1.0
     /// Socket where a second process announces itself, or -1.
     pub door: i32 = -1
 }
@@ -38,6 +53,8 @@ pub struct State {
     pub focused: bool = false
     pub x: f32 = 320.0
     pub y: f32 = 160.0
+    /// Where the person left the window.
+    pub spot: bloodcast.store.Spot = bloodcast.store.Spot {}
 
     /// Command id of the open page; empty on the home list.
     pub page: str = ""

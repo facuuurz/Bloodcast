@@ -32,7 +32,7 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           blood build bloodcast.main -o dist\bloodcast.exe
           Get-Item dist\bloodcast.exe | Format-List Length
-          Copy-Item -Recurse extensions, licenses, LICENSE, README.md, THIRD-PARTY.md dist
+          Copy-Item -Recurse extensions, licenses, LICENSE, README.md, THIRD-PARTY.md, assets\bloodcast.ico dist
       - uses: actions/upload-artifact@v4
         with:
           name: bloodcast-windows-x86_64

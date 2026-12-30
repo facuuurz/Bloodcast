@@ -74,6 +74,24 @@ pub extern service Xcb {
     @target(os: "linux")
     priv fn change_property(c: u64, mode: u8, win: u32, prop: u32, kind: u32, format: u8, len: u32, @ptr data: [u32]) -> Cookie = "xcb_change_property"
     @target(os: "linux")
+    priv fn window_attributes(c: u64, win: u32, mask: u32, @ptr values: [u32]) -> Cookie = "xcb_change_window_attributes"
+    @target(os: "linux")
+    priv fn selection_owner(c: u64, selection: u32) -> Cookie = "xcb_get_selection_owner"
+    @target(os: "linux")
+    priv fn selection_owner_reply(c: u64, move cookie: Cookie, err: u64) -> u64 = "xcb_get_selection_owner_reply"
+    @target(os: "linux")
+    priv fn query_pointer(c: u64, win: u32) -> Cookie = "xcb_query_pointer"
+    @target(os: "linux")
+    priv fn query_pointer_reply(c: u64, move cookie: Cookie, err: u64) -> u64 = "xcb_query_pointer_reply"
+    @target(os: "linux")
+    priv fn get_monitors(c: u64, win: u32, only_active: u8) -> Cookie = "xcb_randr_get_monitors"
+    @target(os: "linux")
+    priv fn get_monitors_reply(c: u64, move cookie: Cookie, err: u64) -> u64 = "xcb_randr_get_monitors_reply"
+    @target(os: "linux")
+    priv fn shape_rects(c: u64, op: u8, kind: u8, order: u8, win: u32, x: i16, y: i16, n: u32, @ptr rects: [i16]) -> Cookie = "xcb_shape_rectangles"
+    @target(os: "linux")
+    priv fn shape_mask(c: u64, op: u8, kind: u8, win: u32, x: i16, y: i16, pixmap: u32) -> Cookie = "xcb_shape_mask"
+    @target(os: "linux")
     priv fn copy_in(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "memcpy"
     @target(os: "linux")
     priv fn release(p: u64) = "free"
@@ -89,6 +107,10 @@ pub struct Link {
     pub conn: u64 = 0
     pub fd: i32 = -1
     priv root: u32 = 0
+    /// Number of the default screen, which names the compositor's selection.
+    priv screen: i32 = 0
+    /// The launcher's own window, once `undecorate` found it.
+    priv win: u32 = 0
     priv keycode: u8 = 0
     priv mods: u16 = 0
 }
@@ -112,7 +134,7 @@ priv fn open_link() -> Link needs { Xcb } {
     let it = Xcb.roots(Xcb.setup(c))
     let raw: Vec<u8> = Vec.filled(4, 0)
     let _ = Xcb.copy_in(mut raw, it.data, 4)
-    Link { conn: c, fd: Xcb.socket(c), root: u32_at(raw, 0) }
+    Link { conn: c, fd: Xcb.socket(c), root: u32_at(raw, 0), screen }
 }
 
 /// Finds the keycode that types `keysym` with the current layout; `0` when no key does.
@@ -179,6 +201,7 @@ priv fn atom(l: Link, name: str) -> u32 needs { Xcb } {
 }
 
 priv const ATOM_ATOM: u32 = 4
+priv const ATOM_CARDINAL: u32 = 6
 priv const ATOM_WM_NAME: u32 = 39
 
 priv fn has_title(l: Link, win: u32, title: str) -> bool needs { Xcb } {
@@ -191,11 +214,37 @@ priv fn has_title(l: Link, win: u32, title: str) -> bool needs { Xcb } {
     std.bytes.eq(raw.view_of()[0..n], title)
 }
 
+/// Tells picom to leave `win` without a shadow.
+priv fn no_shadow(l: Link, win: u32) needs { Xcb } {
+    let _ = Xcb.change_property(l.conn, 0, win, atom(l, "_COMPTON_SHADOW"), ATOM_CARDINAL, 32, 1, [0])
+}
+
+/// The same for the frame a window manager puts around the launcher's window. picom reads the
+/// wish from there, and the frame is a new one each time the window opens.
+priv fn no_frame_shadow(l: Link) needs { Xcb } {
+    let win = l.win
+    for _ in 0..8u64 {
+        let r = Xcb.query_tree_reply(l.conn, Xcb.query_tree(l.conn, win), 0)
+        if r == 0 { return }
+        let raw: Vec<u8> = Vec.filled(16, 0)
+        let _ = Xcb.copy_in(mut raw, r, 16)
+        Xcb.release(r)
+        let up = u32_at(raw, 12)
+        if up == 0 || up == l.root { break }
+        win = up
+    }
+    if win != l.win { no_shadow(l, win) }
+    let _ = Xcb.flush(l.conn)
+}
+
 /// Removes the title bar from the hidden top-level window called `title` and marks it as a
 /// utility window, which keeps it out of the task bar. `pkg/ui` opens panels with an alpha
 /// channel but never tells the window manager to leave them undecorated. Call it before the
 /// window is first shown: a window manager reads these hints when it maps the window.
-priv fn undecorate(l: Link, title: str) -> bool needs { Xcb } {
+///
+/// The window is `margin` pixels larger than the panel on each side, for the shadow the panel
+/// draws. Compositors are told so, or they would draw a second shadow around the larger window.
+priv fn undecorate(mut l: Link, title: str, margin: u32) -> bool needs { Xcb } {
     if l.conn == 0 { return false }
     let r = Xcb.query_tree_reply(l.conn, Xcb.query_tree(l.conn, l.root), 0)
     if r == 0 { return false }
@@ -210,10 +259,93 @@ priv fn undecorate(l: Link, title: str) -> bool needs { Xcb } {
         let hints = atom(l, "_MOTIF_WM_HINTS")
         let _ = Xcb.change_property(l.conn, 0, win, hints, hints, 32, 5, [2, 0, 0, 0, 0])
         let _ = Xcb.change_property(l.conn, 0, win, atom(l, "_NET_WM_WINDOW_TYPE"), ATOM_ATOM, 32, 1, [atom(l, "_NET_WM_WINDOW_TYPE_UTILITY")])
+        no_shadow(l, win)
+        // XCB_CW_EVENT_MASK = StructureNotify, which reports the frame a window manager adds.
+        let _ = Xcb.window_attributes(l.conn, win, 2048, [131072])
+        let _ = Xcb.change_property(l.conn, 0, win, atom(l, "_GTK_FRAME_EXTENTS"), ATOM_CARDINAL, 32, 4, [margin, margin, margin, margin])
+        l.win = win
         done = true
     }
     let _ = Xcb.flush(l.conn)
     done
+}
+
+/// Whether a compositor is running, so that transparent pixels are transparent.
+priv fn composited(l: Link) -> bool needs { Xcb } {
+    if l.conn == 0 { return false }
+    let r = Xcb.selection_owner_reply(l.conn, Xcb.selection_owner(l.conn, atom(l, "_NET_WM_CM_S${l.screen}")), 0)
+    if r == 0 { return false }
+    let raw: Vec<u8> = Vec.filled(12, 0)
+    let _ = Xcb.copy_in(mut raw, r, 12)
+    Xcb.release(r)
+    u32_at(raw, 8) != 0
+}
+
+/// `x, y, width, height` of rectangles that cover a rounded box, one per row of its corners.
+pub fn rounded(x: i64, y: i64, w: i64, h: i64, radius: i64) -> Vec<i16> {
+    let out: Vec<i16> = []
+    let r = std.num.min(radius, h / 2)
+    for k in 0..r * 2 {
+        let i = if k < r { k } else { k - r }
+        // Rows are measured at their middle. Rounding inwards leaves no half transparent pixels,
+        // which would show as black dots.
+        let d = r.to_f64() - i.to_f64() - 0.5
+        let inset = std.f64.ceil(r.to_f64() - std.f64.sqrt(r.to_f64() * r.to_f64() - d * d)).to_i64()
+        let row = if k < r { y + i } else { y + h - 1 - i }
+        for v in [x + inset, row, w - inset * 2, 1] { out.push(v.to_i16()) }
+    }
+    for v in [x, y + r, w, h - r * 2] { out.push(v.to_i16()) }
+    out
+}
+
+/// Cuts the window to a rounded box, or gives it back its full size when `box` is empty.
+priv fn trim(l: Link, box: [i16]) needs { Xcb } {
+    if l.conn == 0 || l.win == 0 { return }
+    let _ = if box.len() == 0 { Xcb.shape_mask(l.conn, 0, 0, l.win, 0, 0, 0) } else { Xcb.shape_rects(l.conn, 0, 0, 0, l.win, 0, 0, (box.len() / 4).to_u32(), box) }
+    let _ = Xcb.flush(l.conn)
+}
+
+priv fn i16_at(b: [u8], at: u64) -> i32 { (b[at].to_u16() | (b[at + 1].to_u16() << 8)).to_i16().to_i32() }
+
+priv fn u16_at(b: [u8], at: u64) -> i32 { b[at].to_i32() | (b[at + 1].to_i32() << 8) }
+
+/// Where the pointer is on the whole desktop, in pixels, and whether its main button is down.
+priv fn pointer(l: Link) -> Option<(i32, i32, bool)> needs { Xcb } {
+    if l.conn == 0 { return .None }
+    let r = Xcb.query_pointer_reply(l.conn, Xcb.query_pointer(l.conn, l.root), 0)
+    if r == 0 { return .None }
+    let raw: Vec<u8> = Vec.filled(26, 0)
+    let _ = Xcb.copy_in(mut raw, r, 26)
+    Xcb.release(r)
+    // Bit 8 of the state is button 1.
+    .Some((i16_at(raw, 16), i16_at(raw, 18), (raw[25] & 1) != 0))
+}
+
+/// Reads the monitors out of a RandR `GetMonitors` reply: 32 bytes of header, then 24 bytes and a
+/// list of outputs for each.
+priv fn parse_monitors(raw: [u8]) -> Vec<(i32, i32, i32, i32)> {
+    let out: Vec<(i32, i32, i32, i32)> = []
+    if raw.len() < 32 { return out }
+    let at: u64 = 32
+    for _ in 0..u32_at(raw, 12) {
+        if at + 24 > raw.len() { break }
+        out.push((i16_at(raw, at + 8), i16_at(raw, at + 10), u16_at(raw, at + 12), u16_at(raw, at + 14)))
+        at += 24 + u16_at(raw, at + 6).to_u64() * 4
+    }
+    out
+}
+
+priv fn monitors(l: Link) -> Vec<(i32, i32, i32, i32)> needs { Xcb } {
+    if l.conn == 0 { return [] }
+    let r = Xcb.get_monitors_reply(l.conn, Xcb.get_monitors(l.conn, l.root, 1), 0)
+    if r == 0 { return [] }
+    let head: Vec<u8> = Vec.filled(8, 0)
+    let _ = Xcb.copy_in(mut head, r, 8)
+    let n = 32 + u32_at(head, 4).to_u64() * 4
+    let raw: Vec<u8> = Vec.filled(n, 0)
+    let _ = Xcb.copy_in(mut raw, r, n)
+    Xcb.release(r)
+    parse_monitors(raw)
 }
 
 /// Asks XFixes for an event each time a program takes the CLIPBOARD selection.
@@ -238,6 +370,8 @@ priv fn next(l: Link) -> Option<Event> needs { Xcb } {
         Xcb.release(e)
         let kind = head[0] & 127
         if kind == 2 { return .Some(.Hotkey) }
+        // ReparentNotify
+        if kind == 21 { no_frame_shadow(l); continue }
         // Core events stop at 34; the only extension this connection enables is XFixes.
         if kind >= 64 { return .Some(.Clipboard) }
     }
@@ -262,9 +396,30 @@ pub fn Link.grab(mut l: Link, keysym: u32, mods: u16) -> bool needs { Xcb } {
     if std.os.target() is .Linux { grab(mut l, keysym, mods) } else { false }
 }
 
-/// Removes the title bar from the hidden window called `title`.
-pub fn Link.undecorate(l: Link, title: str) -> bool needs { Xcb } {
-    if std.os.target() is .Linux { undecorate(l, title) } else { false }
+/// Removes the title bar from the hidden window called `title`, and tells the desktop that its
+/// outer `margin` pixels are only shadow.
+pub fn Link.undecorate(mut l: Link, title: str, margin: u32) -> bool needs { Xcb } {
+    if std.os.target() is .Linux { undecorate(mut l, title, margin) } else { false }
+}
+
+/// Whether a compositor is running, so that transparent pixels are transparent.
+pub fn Link.composited(l: Link) -> bool needs { Xcb } {
+    if std.os.target() is .Linux { composited(l) } else { true }
+}
+
+/// Cuts the window to the rectangles in `box`, or gives it back its full size when it is empty.
+pub fn Link.trim(l: Link, box: [i16]) needs { Xcb } {
+    if std.os.target() is .Linux { trim(l, box) }
+}
+
+/// Where the pointer is on the whole desktop, in pixels, and whether its main button is down.
+pub fn Link.pointer(l: Link) -> Option<(i32, i32, bool)> needs { Xcb } {
+    if std.os.target() is .Linux { pointer(l) } else { .None }
+}
+
+/// `x, y, width, height` of each monitor, in pixels. Empty when the server cannot say.
+pub fn Link.monitors(l: Link) -> Vec<(i32, i32, i32, i32)> needs { Xcb } {
+    if std.os.target() is .Linux { monitors(l) } else { [] }
 }
 
 pub fn Link.watch_clipboard(l: Link) -> bool needs { Xcb } {
@@ -278,4 +433,31 @@ pub fn Link.next(l: Link) -> Option<Event> needs { Xcb } {
 
 pub fn Link.close(mut l: Link) needs { Xcb } {
     if std.os.target() is .Linux { close_link(mut l) }
+}
+
+test "a rounded box covers its middle, spares its corners and never leaves it" {
+    let r = rounded(30, 30, 760, 484, 14)
+    assert r.len() == (28 + 1) * 4
+    let area: i64 = 0
+    for i in 0..r.len() / 4 {
+        let (x, y, w, h) = (r[i * 4].to_i64(), r[i * 4 + 1].to_i64(), r[i * 4 + 2].to_i64(), r[i * 4 + 3].to_i64())
+        assert x >= 30 && y >= 30 && x + w <= 790 && y + h <= 514 && w > 0 && h > 0
+        area += w * h
+    }
+    // The four corners lose a little more than (4 - pi) r^2.
+    let lost = 760 * 484 - area
+    assert lost > 168 && lost < 240
+    assert r[0] > 38 && r[1] == 30 && r[4 * 14 + 1] == 513
+}
+
+test "monitors are read from the bytes of the reply" {
+    let raw: Vec<u8> = Vec.filled(32 + 28 + 24, 0)
+    raw[12] = 2
+    // 1920 by 1080 at 0,0 with one output, then 1280 by 1024 at -1280,56.
+    raw[38] = 1
+    raw[44] = 0x80; raw[45] = 0x07; raw[46] = 0x38; raw[47] = 0x04
+    raw[68] = 0x00; raw[69] = 0xfb; raw[70] = 56
+    raw[72] = 0x00; raw[73] = 0x05; raw[74] = 0x00; raw[75] = 0x04
+    assert parse_monitors(raw) == [(0, 0, 1920, 1080), (-1280, 56, 1280, 1024)]
+    assert parse_monitors([]).is_empty()
 }

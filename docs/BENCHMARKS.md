@@ -8,12 +8,12 @@ Measured on 29 December 2026 with Blood 0.0.26. Run them yourself with the comma
 
 | | Bloodcast 0.1.0 | Flow Launcher 2.1.4 | Raycast 2.18.1 |
 |---|---|---|---|
-| Installed size | 5.3 MB | 345.7 MB | 558.1 MB |
+| Installed size | 5.4 MB | 345.7 MB | 558.1 MB |
 | Processes | 1 | 1 | 11 |
-| Working set, idle | 51.7 MB | 186.9 MB | 1,022.7 MB, not hidden |
-| Private memory, idle | 50.3 MB | 65.4 MB | 554.5 MB, not hidden |
-| CPU, idle | 0.0 % | 0.9 % | 0.9 %, not hidden |
-| Start to visible window, median of 5 | 376 ms | 2,689 ms | 8,912 ms, to its welcome page |
+| Working set, idle | 51.9 MB | 252.2 MB | 1,044.6 MB, not hidden |
+| Private memory, idle | 50.4 MB | 116.4 MB | 572.0 MB, not hidden |
+| CPU, idle | 0.3 % | 0.5 % | 3.3 %, not hidden |
+| Start to visible window, median of 5 | 281 ms | 1,664 ms | 2,452 ms, to its welcome page |
 
 How each number is taken:
 
@@ -25,7 +25,8 @@ Read these with care:
 
 * **Raycast's memory, CPU and start time are not comparable.** It opens a welcome page that asks you to sign in or accept its terms, and the test does neither. Its window was visible during the idle measurement, and its start time ends at that page. Only its installed size is a fair comparison.
 * **Bloodcast does much less.** Flow Launcher and Raycast have large extension stores and years of features. Some of the difference is that work.
-* Working set counts memory shared with other programs. Private memory does not, and there the distance to Flow Launcher is much smaller: 50 against 65 MB.
+* Working set counts memory shared with other programs. Private memory does not, and there the distance to Flow Launcher is smaller: 50 against 116 MB.
+* Numbers move between runs on these shared machines. An earlier run the same day gave Flow Launcher 187 MB, 65 MB private and 2,689 ms, and Bloodcast 376 ms and 0.0 % of CPU.
 * This is a virtual machine without a GPU. With a real one, some memory moves to the graphics driver.
 
 ```powershell

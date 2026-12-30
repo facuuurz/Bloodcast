@@ -33,6 +33,17 @@ priv fn save_notes(mut s: State) needs { std.sys.Fs } {
     warn_unsaved(mut s, ok, "notes")
 }
 
+/// Remembers where the window was left.
+pub fn State.keep_spot(mut s: State, x: f32, y: f32) needs { std.sys.Fs } {
+    s.x = x
+    s.y = y
+    let spot = bloodcast.store.Spot { placed: true, x, y }
+    if s.spot == spot { return }
+    s.spot = spot
+    let ok = bloodcast.store.save("${s.places.data}/window.json", s.spot)
+    warn_unsaved(mut s, ok, "the window position")
+}
+
 priv fn next_theme(t: str) -> str { match t { "dark" => "light", "light" => "blood", _ => "dark" } }
 
 /// Reads everything from disk and creates the private data folder.
@@ -45,6 +56,7 @@ pub fn State.restore(mut s: State) needs { std.sys.Fs } {
     s.clips = bloodcast.store.load("${s.places.data}/clipboard.json", bloodcast.store.Clips {})
     s.clips.trim_to(s.settings.clipboard_limit)
     s.notes = bloodcast.store.load("${s.places.data}/notes.json", bloodcast.store.Notes {})
+    s.spot = bloodcast.store.load("${s.places.data}/window.json", bloodcast.store.Spot {})
     if !(std.sys.Fs.exists(s.settings_path()) ?? true) { save_settings(mut s) }
     s.reload_extensions()
 }

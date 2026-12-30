@@ -2,11 +2,13 @@
 
 A native command launcher for Windows and Linux, written in [Blood](https://blood-lang.org). Press a shortcut, type a few letters, press Enter.
 
-No Electron, no browser engine, no bundled runtime: one 5.3 MB program that uses about 52 MB of memory while it waits.
+No Electron, no browser engine, no bundled runtime: one small native program. See [benchmarks](docs/BENCHMARKS.md) for measurements of the launcher before local AI was added.
 
 ![Bloodcast](docs/images/home.jpg)
 
 ## Optional local AI
+
+Available in the current source and CI builds. Existing release archives may predate this feature.
 
 [Guía paso a paso para Windows en español](docs/AI-WINDOWS-ES.md)
 
@@ -27,10 +29,48 @@ No Electron, no browser engine, no bundled runtime: one 5.3 MB program that uses
 
 Download the archive for your system from the [releases](../../releases), or from the artifacts of the latest [Actions run](../../actions), unpack it and run `bloodcast`. It starts hidden: press **Alt+Space**.
 
-* **Windows 10 and 11, x86-64.** The program is not signed, so SmartScreen may ask you to confirm the first start.
+* **Windows 10 and 11, x86-64.** The program is not signed, so Windows asks before the first start. See [below](#windows-protected-your-pc).
 * **Linux, x86-64, X11.** Needs glibc 2.38 or newer and a Vulkan driver. On Wayland, bind a key to `bloodcast toggle` in your compositor. See [limitations](docs/LIMITATIONS.md).
 
+Drag the window by the empty parts of its top or bottom bar. It opens where you left it.
+
 To build it yourself, see [building](docs/BUILDING.md).
+
+### Windows protected your PC
+
+SmartScreen shows this message for programs that have no signature and that few people have downloaded yet. Bloodcast is both. The message does not mean that something was found in the file.
+
+First check that your download is the one published here. In PowerShell, compare this with the line for the same file in `SHA256SUMS.txt`, next to the download:
+
+```powershell
+Get-FileHash .\bloodcast-0.1.0-windows-x86_64.zip
+```
+
+If they match, unpack it, start `bloodcast.exe`, choose **More info** and then **Run anyway**. If they do not match, delete the file.
+
+### On Linux
+
+To check the download, run this in its folder, with `SHA256SUMS.txt` beside it:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS.txt
+```
+
+The archive has an icon and a menu entry. To install them, from the unpacked folder:
+
+```sh
+mkdir -p ~/.local/share/applications ~/.local/share/icons/hicolor/scalable/apps
+sed "s|^Exec=bloodcast|Exec=\"$PWD/bloodcast\"|" bloodcast.desktop > ~/.local/share/applications/bloodcast.desktop
+cp bloodcast.svg ~/.local/share/icons/hicolor/scalable/apps/
+```
+
+### Uninstall
+
+1. In Settings, turn off **Start With the System** if you turned it on.
+2. Press Ctrl+Q with the window open.
+3. Delete the folder you unpacked.
+4. Delete your settings and history: `%APPDATA%\Bloodcast` on Windows, `~/.config/bloodcast` and `~/.local/share/bloodcast` on Linux.
+5. On Linux, delete the menu entry if you installed it: `~/.local/share/applications/bloodcast.desktop` and `~/.local/share/icons/hicolor/scalable/apps/bloodcast.svg`.
 
 ## Keys
 
@@ -61,9 +101,9 @@ Same Windows Server 2025 virtual machine, one after another, 29 December 2026. T
 
 | | Bloodcast 0.1.0 | Flow Launcher 2.1.4 | Raycast 2.18.1 |
 |---|---|---|---|
-| Installed size | 5.3 MB | 345.7 MB | 558.1 MB |
-| Memory while hidden | 52 MB | 187 MB | not comparable, see caveats |
-| Start to usable window | 0.38 s | 2.69 s | not comparable, see caveats |
+| Installed size | 5.4 MB | 345.7 MB | 558.1 MB |
+| Memory while hidden | 52 MB | 252 MB | not comparable, see caveats |
+| Start to usable window | 0.28 s | 1.66 s | not comparable, see caveats |
 
 Search takes about 0.01 ms on the home list and 7 to 8 ms per keystroke over 99,466 files.
 
@@ -75,6 +115,10 @@ Search takes about 0.01 ms on the home list and 7 to 8 ms per keystroke over 99,
 * [Benchmarks](docs/BENCHMARKS.md)
 * [Building and testing](docs/BUILDING.md)
 * [Recording the demo](docs/DEMO.md)
+
+## Code signing policy
+
+Releases are not signed yet. The [code signing policy](docs/CODE_SIGNING.md) says who builds and approves them, and how signing will work. The [privacy policy](docs/PRIVACY.md) says what Bloodcast keeps and when it uses the network: only when you ask it to.
 
 ## License
 

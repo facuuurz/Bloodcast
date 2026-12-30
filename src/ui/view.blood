@@ -15,6 +15,10 @@ pub enum Msg {
     Scroll { by: f32 }
     /// An empty part of the panel was clicked.
     Refocus
+    /// The head or the foot is being dragged, which moves the window.
+    Drag { kind: ui.DragKind }
+    /// Time to look where the pointer is, and whether it still holds the window.
+    Moving
     Focus { on: bool }
     Toggle
     /// The X11 connection has events.
@@ -31,6 +35,7 @@ pub const WIDTH: f32 = 760.0
 pub const HEIGHT: f32 = 484.0
 /// Transparent space around the panel for its shadow.
 pub const MARGIN: f32 = 30.0
+pub const RADIUS: f32 = 14.0
 
 priv const HEAD: f32 = 58.0
 priv const FOOT: f32 = 40.0
@@ -41,6 +46,15 @@ priv const PAD: f32 = 8.0
 priv const METER_TAG: f32 = 62.0
 /// Space for rows or text between the search field and the footer.
 priv const BODY: f32 = 484.0 - 58.0 - 40.0 - 2.0 - 16.0
+
+/// Whether enough of the panel's head to take hold of is inside a display. `x` and `y` are the
+/// window's corner; the display is `x, y, width, height` in the same points.
+pub fn reachable(x: f32, y: f32, d: (f32, f32, f32, f32)) -> bool {
+    let left = std.num.max(x + MARGIN, d.0)
+    let right = std.num.min(x + MARGIN + WIDTH, d.0 + d.2)
+    let top = y + MARGIN
+    right - left >= 120.0 && top + HEAD / 2.0 >= d.1 && top + HEAD <= d.1 + d.3
+}
 
 priv fn heads(s: State, first: u64, i: u64) -> bool {
     !s.rows[i].section.is_empty() && (i == first || s.rows[i - 1].section != s.rows[i].section)
@@ -291,6 +305,7 @@ priv fn footer(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, now_ns:
     let strong = v.style(ui.Style { font: small, color: .Some(t.text) })
     v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line) }) })
     v.row("foot", ui.Box { h: .Fixed(FOOT), align: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        v.on_drag { ev => .Some(.Drag(ev.kind)) }
         let toast = !s.toast.is_empty() && now_ns < s.toast_until
         let drop = v.style(ui.Style { bg: .Some(if toast && s.toast_bad { t.bad } else if toast { ui.Color.from_rgb(0x35a16b, 1.0) } else { t.accent }), radius: 4.0 })
         v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: drop })
@@ -337,14 +352,17 @@ pub fn draw(s: State, now_ns: u64, mut v: ui.View<Msg>) {
         // settle and would keep the process awake. Hidden means empty, and mounting the panel
         // again is also what plays its entrance.
         if !s.visible { return }
-        let panel = v.style(ui.Style {
-            bg: .Some(t.bg), radius: 14.0, border_w: 1.0, border: .Some(t.edge), clip_children: true
-            shadow_blur: 26.0, shadow_dy: 9.0, shadow_alpha: t.shadow
-            fade_enter: true, enter_dy: 10.0, group_opacity: true
-        })
+        let base = ui.Style { bg: .Some(t.bg), radius: RADIUS, border_w: 1.0, border: .Some(t.edge), clip_children: true }
+        // Fading and sliding in would show black where nothing blends the window with the desktop.
+        let panel = v.style(if s.desk.flat { base } else { ui.Style {
+            // Fades out before the margin ends. A larger one is cut there, which shows as a box.
+            shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: t.shadow
+            fade_enter: true, enter_dy: 10.0, group_opacity: true, ..base
+        } })
         v.col("panel", ui.Box { w: .Fixed(WIDTH), h: .Fixed(HEIGHT), style: panel }) { mut v =>
             v.on_click(.Refocus)
             v.row("head", ui.Box { h: .Fixed(HEAD), align: .Center, gap: 12.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+                v.on_drag { ev => .Some(.Drag(ev.kind)) }
                 if s.page.is_empty() {
                     v.canvas_static("glass", ui.Size { w: 18.0, h: 18.0 }) { mut c => bloodcast.look.icon(mut c, .Search, t.muted) }
                 } else {

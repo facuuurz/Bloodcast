@@ -396,3 +396,44 @@ test "AI ignores stale generations across rapid page changes" {
         }
     }
 }
+
+test "a window counts as reachable only when its head can be grabbed" {
+    let d: (f32, f32, f32, f32) = (0.0, 0.0, 1920.0, 1080.0)
+    assert reachable(500.0, 200.0, d) && reachable(-600.0, 200.0, d) && reachable(500.0, 0.0 - MARGIN, d)
+    assert !reachable(-700.0, 200.0, d) && !reachable(1800.0, 200.0, d)
+    assert !reachable(500.0, 1040.0, d) && !reachable(500.0, -200.0, d)
+    // The second display, to the left of the first, was unplugged.
+    assert reachable(-1500.0, 200.0, (-1920.0, 0.0, 1920.0, 1080.0)) && !reachable(-1500.0, 200.0, d)
+}
+
+test "the place where the window was left survives a restart" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        assert !s.spot.placed
+        s.keep_spot(-120.5, 64.0)
+        let t = fresh()
+        assert t.spot.placed && t.spot.x == -120.5 && t.spot.y == 64.0
+    }
+}
+
+/// Presses, moves and releases at a point of the window, and returns the messages in order.
+/// They are collected in the toast, because the handler can only change the state.
+priv fn pull(mut s: State, x: f32, y: f32) -> str {
+    let w = ui.Scene.open<Msg>(256, WIDTH + MARGIN * 2.0, HEIGHT + MARGIN * 2.0)
+    frame(s, mut w)
+    s.toast = ""
+    let moves: Vec<ui.Input> = [.Down { x, y }, .Move { x: x + 20.0, y }, .Up { x: x + 20.0, y }]
+    for i in moves {
+        w.input_with(mut s, i, { s, mut v => draw(s, 1, mut v) }) { mut s, move m, move cmds => s.toast.push(match m { .Drag(k) => match k { .Start => "start ", .Move => "move ", .End => "end ", .Cancel => "cancel " }, .Refocus => "refocus ", .Click(_) => "row ", _ => "other " }); cmds }
+    }
+    s.toast.trim()
+}
+
+test "the head and the foot drag the window, the search field and the rows do not" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        let (left, top) = (MARGIN, MARGIN)
+        for at in [(left + 300.0, top + 5.0), (left + 26.0, top + 29.0), (left + 300.0, top + HEIGHT - 20.0)] { assert pull(mut s, at.0, at.1) == "start move end" }
+        for at in [(left + 300.0, top + 29.0), (left + 300.0, top + 150.0)] { assert !pull(mut s, at.0, at.1).contains("start") }
+    }
+}

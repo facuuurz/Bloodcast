@@ -30,10 +30,17 @@ jobs:
         run: |
           mkdir -p /tmp/unpacked && tar -xzf dist/*.tar.gz -C /tmp/unpacked --strip-components 1
           bash scripts/linux-smoke.sh /tmp/unpacked/bloodcast
+          # Once more on a single core, where a thread that never yields starves the workers.
+          taskset -c 0 bash scripts/linux-smoke.sh /tmp/unpacked/bloodcast
       - uses: actions/upload-artifact@v4
         with:
           name: bloodcast-linux-x86_64
           path: dist
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-smoke
+          path: /tmp/bloodcast-smoke.*/*.png
       - name: Optional local model integration
         if: github.event_name == 'workflow_dispatch' && inputs.real_ai
         run: bash scripts/ai-real-ci.sh

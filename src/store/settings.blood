@@ -39,6 +39,10 @@ pub struct Settings {
     pub extensions: Vec<Decision> = []
 }
 
+/// Where the window was left, in points of the whole desktop. Not placed means centered.
+@derive(std.Json, Eq, Copy)
+pub struct Spot { pub placed: bool = false, pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
 @derive(std.Json, Eq)
 pub struct Use { pub id: str, pub count: u64 = 0, pub last: i64 = 0 }
 
