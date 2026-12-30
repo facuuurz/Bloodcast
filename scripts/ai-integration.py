@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+REAL_MODES = {"qwen3:0.6b": "real", "qwen3:1.7b": "real17", "qwen3:4b": "real4", "qwen3:8b": "real8"}
 MODEL = "qwen3:1.7b"
 DETAILS = {"format": "gguf", "family": "qwen3"}
 TAG = {"name": MODEL, "model": MODEL, "size": 10**9, "digest": "a"*64, "details": DETAILS}
@@ -161,7 +162,7 @@ def mock():
 def invoke(exe, mode, reject=False, timeout=20):
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, BLOODCAST_HOME=tmp)
-        if mode not in ("real", "real17"):
+        if mode not in REAL_MODES.values():
             for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
                 env[key] = env[key.lower()] = "http://127.0.0.1:1"
             env["no_proxy"] = env["NO_PROXY"] = ""
@@ -213,13 +214,13 @@ def simulated(exe):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("harness", type=Path)
-    parser.add_argument("--real", action="store_true", help="Use a running local Ollama with qwen3:0.6b")
-    parser.add_argument("--model", choices=["qwen3:0.6b", "qwen3:1.7b"], default="qwen3:0.6b")
+    parser.add_argument("--real", action="store_true", help="Use a running local Ollama with the selected installed model")
+    parser.add_argument("--model", choices=REAL_MODES, default="qwen3:0.6b")
     args = parser.parse_args()
     if not __debug__:
         raise SystemExit("Python assertions are required")
     executable = args.harness.resolve(strict=True)
     if args.real:
-        print(invoke(executable, "real17" if args.model == "qwen3:1.7b" else "real", timeout=700).decode())
+        print(invoke(executable, REAL_MODES[args.model], timeout=700).decode())
     else:
         simulated(executable)

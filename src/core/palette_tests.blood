@@ -303,7 +303,7 @@ test "local AI requires consent and review and never saves prompts" {
         enter(mut s)
         assert s.query == "to English Hola" && s.chat.queue.is_empty() && s.history.queries.is_empty()
         enter(mut s)
-        assert s.chat.queue.len() == 1 && s.chat.queue[0].input == "to English Hola"
+        assert s.chat.queue.len() == 1 && s.chat.input == "to English Hola" && s.chat.queue[0].input == "Translate the following text to English:\n\nHola\n\n"
         assert s.chat.queue[0].system.contains("Translate") && !s.chat.queue[0].system.contains("Hola")
         assert !std.sys.Fs.read_text("/c/settings.json")?.contains("Hola")
         s.back(1)
