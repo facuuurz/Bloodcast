@@ -40,9 +40,9 @@ pub fn cloud(q: Request, jobs: std.sync.Channel<Request>, done: std.sync.Channel
         return result
     }
     let op: u32 = if q.operation >= 2 { q.operation } else if q.probe { 0 } else { 1 }
-    let path = if op >= 2 { "" } else { cloud_path(q) catch { e => result.error = e.reason.clone(); return result } }
+    let path = if op >= 2 { "" } else { cloud_path(q) catch { e => { result.error = e.reason.clone(); return result } } }
     let body = if op >= 2 { q.credential.clone() } else if q.probe { "" } else {
-        cloud_body(q) catch { e => result.error = e.reason.clone(); return result }
+        cloud_body(q) catch { e => { result.error = e.reason.clone(); return result } }
     }
     let url = std.bytes.of_str("$path\0")
     let payload = std.bytes.of_str("$body\0")
@@ -63,15 +63,15 @@ pub fn cloud(q: Request, jobs: std.sync.Channel<Request>, done: std.sync.Channel
         if !result.error.is_empty() { return result }
         if rc > 0 {
             if q.probe { for i in 0..rc.to_u64() { raw.push(buf[i]) } }
-            else { stream.feed(buf.view_of()[0..rc.to_u64()], q, done) catch { e => result.error = e.reason.clone() } }
+            else { stream.feed(buf.view_of()[0..rc.to_u64()], q, done) catch { e => { result.error = e.reason.clone() } } }
             continue
         }
         if rc == -11 {
             if q.probe {
-                let s = std.bytes.to_str(raw.view_of()) catch { _ => result.error = "Invalid catalog"; return result }
-                return catalog(q, s) catch { e => result.error = e.reason.clone(); return result }
+                let s = std.bytes.to_str(raw.view_of()) catch { _ => { result.error = "Invalid catalog"; return result } }
+                return catalog(q, s) catch { e => { result.error = e.reason.clone(); return result } }
             }
-            stream.finish(q, done) catch { e => result.error = e.reason.clone() }
+            stream.finish(q, done) catch { e => { result.error = e.reason.clone() } }
         } else if rc == -7 { result.text = "Saved in OS vault" }
         else if rc == -8 { result.text = "Session only · prior saved key unchanged" }
         else if rc == -9 { result.text = "API key deleted" }

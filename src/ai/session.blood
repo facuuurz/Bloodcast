@@ -2,6 +2,10 @@
 namespace bloodcast
 
 pub struct Session {
+    pub confirm: str = ""
+    pub key_action: u32 = 0
+    pub import_key: bool = false
+    pub picking: bool = false
     pub queue: Vec<bloodcast.ai.Request> = []
     pub abort: u64 = 0
     pub serial: u64 = 0
@@ -19,6 +23,10 @@ pub struct Session {
 }
 
 pub fn Session.reset(mut a: Session) {
+    a.confirm = ""
+    a.key_action = 0
+    a.import_key = false
+    a.picking = false
     a.input = ""
     a.answer = ""
     a.previous_input = ""
@@ -46,7 +54,7 @@ pub fn quick_ai(q: str) -> Option<str> {
 
 priv fn risky(text: str) -> bool {
     let t = std.text.lower(text)
-    for mark in ["password", "passwd", "contraseña", "pwd=", "secret", "private key", "bearer ", "token", "api_key", "api-key", "apikey", "api key", "sk-", "ghp_", "github_pat_", "akia", "://", "server=", "accountkey=", "authorization:"] {
+    for mark in ["password", "passwd", "contraseña", "pwd=", "secret", "private key", "bearer ", "token", "api_key", "api-key", "apikey", "api key", "sk-", "aiza", "ghp_", "github_pat_", "akia", "://", "server=", "accountkey=", "authorization:"] {
         if t.contains(mark) { return true }
     }
     false
@@ -89,11 +97,39 @@ priv fn preferences_ai(s: State) -> Output {
     let g = s.settings.ai
     let a = s.chat
     let out = Output {}
-    out.rows.push(choice("toggle", "Enable Local AI", if g.enabled { "On" } else { "Off" }))
+    if a.picking {
+        out.rows.push(choice("close-models", "Back to AI Settings", g.provider))
+        for id in a.models {
+            if s.query.is_empty() || std.text.lower(id).contains(std.text.lower(s.query)) {
+                out.rows.push(choice("pick:$id", id, if g.selected() == id { "Selected" } else { g.provider.clone() }))
+            }
+        }
+        return out
+    }
+    if a.key_action != 0 {
+        let remove = a.key_action == 4
+        out.rows.push(choice("cancel-key", "Cancel", g.provider))
+        out.rows.push(choice("confirm-key", if remove { "Delete saved and temporary key" } else { "Import key and remove matching Bloodcast clips" }, "Confirm"))
+        if !remove { out.rows.push(Row { icon: .Shield, title: "Copy just the API key, then confirm", sub: "Other clipboard managers may keep copies. Clear them separately." }) }
+        return out
+    }
+    out.rows.push(choice("toggle", "Enable AI", if g.enabled { "On" } else { "Off" }))
     if !g.enabled {
         out.rows.push(Row { icon: .Shield, title: "Off by default", sub: "No requests or downloads" })
         return out
     }
+    out.rows.push(choice("provider", "Provider", g.provider))
+    if g.provider != "Ollama" {
+        out.rows.push(Row { icon: .Shield, title: "Cloud · API charges may apply", sub: "You confirm each prompt. Test sends credentials only." })
+        out.rows.push(choice("save-key", "Set / Replace API Key", "OS vault"))
+        out.rows.push(choice("session-key", "Use Temporary Key", "Memory only"))
+        out.rows.push(choice("delete-key", "Delete API Key", g.provider))
+        out.rows.push(choice("test", "Test Connection / Refresh Models", g.provider))
+        out.rows.push(Row { icon: .Network, title: a.status.clone(), sub: "Connection / credential status" })
+        out.rows.push(choice("model", "Select Model", if g.selected().is_empty() { "Test first" } else { g.selected() }))
+        out.rows.push(choice("chat", "Open Bloodcast AI", g.provider))
+        out.rows.push(choice("cloud-length", "Output Budget", "${g.cloud_tokens} tokens"))
+    } else {
     out.rows.push(choice("test", "Test Connection", "127.0.0.1:11434"))
     out.rows.push(Row { icon: .Network, title: a.status.clone(), sub: "Connection status" })
     out.rows.push(choice("model", "Selected Model", g.model))
@@ -101,12 +137,13 @@ priv fn preferences_ai(s: State) -> Output {
     if a.models.is_empty() {
         out.rows.push(Row { icon: .Globe, title: "Install Ollama from ollama.com", sub: "Then run ollama pull qwen3:1.7b and test" })
     }
-    out.rows.push(choice("language", "Translation Target / Preferred Language", g.language))
     out.rows.push(choice("length", "Response Length", "${g.predict} tokens"))
     out.rows.push(choice("temp", "Temperature", "${g.temp} / 10"))
     out.rows.push(choice("context", "Context Length", "${g.context} tokens"))
-    out.rows.push(choice("timeout", "Request Timeout", "${g.timeout_s} s"))
     out.rows.push(choice("keep", "Keep Model Loaded", if g.keep { "Yes" } else { "No" }))
+    }
+    out.rows.push(choice("language", "Translation Target / Preferred Language", g.language))
+    out.rows.push(choice("timeout", "Request Timeout", "${g.timeout_s} s"))
     out.rows.push(choice("privacy", "Allow Manual Clipboard Review", if g.allow_clipboard { "On" } else { "Off" }))
     out.rows.push(choice("clear", "Clear Conversation", "Memory only"))
     out.rows.push(Row { icon: .Shield, title: "Privacy", sub: "No chat history. Secret detection can miss data." })
@@ -117,37 +154,45 @@ pub fn ai_view(s: State) -> Output {
     let g = s.settings.ai
     let a = s.chat
     if a.busy {
-        return Output { rows: [Row { icon: .Power, tint: .Red, title: if a.probing { "Checking Ollama…" } else { "Generating locally…" }, tag: g.model.clone(), act: .AI("stop"), verb: "Stop" }], detail: wrap_ai(a.answer) }
+        return Output { rows: [Row { icon: .Power, tint: .Red, title: if a.probing { "Checking ${g.provider}…" } else { "Generating · ${g.provider}…" }, tag: g.selected(), act: .AI("stop"), verb: "Stop" }], detail: wrap_ai(a.answer) }
     }
     if s.page == "ai-settings" { return preferences_ai(s) }
-    if !g.enabled { return Output { rows: [choice("settings", "Enable local AI in Settings", "Off")] } }
+    if !g.enabled { return Output { rows: [choice("settings", "Enable AI in Settings", "Off")] } }
+    if g.provider != "Ollama" && !bloodcast.ai.eligible(g.provider, g.selected()) {
+        return Output { rows: [choice("settings", "Test connection and select a model", g.provider)] }
+    }
+    if !a.confirm.is_empty() {
+        let content = if a.confirm == "retry" { a.input.clone() } else { s.query.clone() }
+        let note = "Send to ${g.provider} / ${g.selected()}? API charges may apply.\nIncludes instructions and up to one prior chat turn. Esc cancels.\n\n"
+        return Output { rows: [Row { icon: .Warn, title: "Confirm external request", verb: "Send to ${g.provider}", act: .AI("approve") }], detail: wrap_ai("$note$content") }
+    }
     if !s.query.trim().is_empty() {
         if s.query.len() > 8192 { return Output.hint_only("Use at most 8192 bytes") }
         let warn = risky(s.query)
-        let r = Row { icon: if warn { .Warn } else { .Shield }, tint: if warn { .Orange } else { .Teal }, title: if warn { "Possible secret • review before sending" } else if a.mode.is_empty() { "Chat" } else { a.mode.clone() }, tag: g.model.clone(), act: .AI(if warn { "mask" } else { "send" }), verb: if warn { "Hide" } else { "Send" }, alt: if warn { .AI("send") } else { .None }, alt_verb: if warn { "Send as is" } else { "" }, drop: .AI("new") }
+        let r = Row { icon: if warn { .Warn } else { .Shield }, tint: if warn { .Orange } else { .Teal }, title: if warn { "Possible secret • review before sending" } else if a.mode.is_empty() { "Chat" } else { a.mode.clone() }, tag: g.selected(), act: .AI(if warn { "mask" } else { "send" }), verb: if warn { "Hide" } else { "Send" }, alt: if warn { .AI("send") } else { .None }, alt_verb: if warn { "Send as is" } else { "" }, drop: .AI("new") }
         return Output { rows: [r], detail: wrap_ai(s.query) }
     }
     if !a.error.is_empty() {
-        return Output { rows: [choice("retry", a.error, "Retry"), choice("settings", "AI Settings", "Local"), choice("new", "New Conversation", "")], hint: a.error.clone() }
+        return Output { rows: [choice("retry", a.error, "Retry"), choice("settings", "AI Settings", g.provider.clone()), choice("new", "New Conversation", "")], hint: a.error.clone() }
     }
     if !a.answer.is_empty() {
-        let r = Row { icon: .Star, tint: .Purple, title: "Local  /  ${a.mode}", tag: g.model.clone(), verb: "Copy", act: .AI("copy"), alt: .AI("retry"), alt_verb: "Retry", drop: .AI("new") }
+        let r = Row { icon: .Star, tint: .Purple, title: "${g.provider}  /  ${a.mode}", tag: g.selected(), verb: "Copy", act: .AI("copy"), alt: .AI("retry"), alt_verb: "Retry", drop: .AI("new") }
         if code_block(a.answer) is .Some(_) { r.pin = .AI("code") }
         return Output { rows: [r], detail: wrap_ai(a.answer) }
     }
     let out = Output {}
     if !a.mode.is_empty() {
-        out.rows.push(Row { icon: .Text, title: a.mode.clone(), sub: "Type above, then review before sending", tag: g.model.clone() })
+        out.rows.push(Row { icon: .Text, title: a.mode.clone(), sub: "Type above, then review before sending", tag: g.selected() })
         if g.allow_clipboard { out.rows.push(choice("clipboard", "Review Clipboard", "Never sent automatically")) }
         out.rows.push(choice("new", "All Actions", "Esc"))
         return out
     }
-    out.rows.push(choice("Chat", "Chat", g.model))
-    out.rows.push(choice("settings", "AI Settings", "Local"))
+    out.rows.push(choice("Chat", "Chat", g.selected()))
+    out.rows.push(choice("settings", "AI Settings", g.provider.clone()))
     if g.allow_clipboard { out.rows.push(choice("clipboard", "Review Clipboard", "Check for secrets")) }
     for t in g.templates { out.rows.push(choice("custom:${t.name}", t.name, "Custom")) }
     for task in ["Translate", "Fix Grammar", "Improve Writing", "Make Professional", "Make Casual", "Make Shorter", "Make Longer", "Simplify Text", "Rewrite Text", "Generate Email", "Generate Commit Message", "Brief Summary", "Detailed Summary", "Key Points", "List Tasks", "Explain for Beginners", "Explain Code", "Find Bugs", "Suggest Code Improvements", "Comment Code", "Document Code", "Explain Error", "Convert Code to the Requested Language"] {
-        out.rows.push(choice(task, task, if task == "Translate" { g.language.clone() } else { "Local" }))
+        out.rows.push(choice(task, task, if task == "Translate" { g.language.clone() } else { g.provider.clone() }))
     }
     out
 }
@@ -183,10 +228,14 @@ pub fn State.ai_receive(mut s: State, move e: bloodcast.ai.Event) -> bool {
     true
 }
 
-priv fn request_ai(mut s: State, op: str) {
+priv fn request_ai(mut s: State, op: str, approved: bool) {
     let g = s.settings.ai
     if !g.enabled || s.chat.busy { return }
     let probe = op == "test"
+    if !probe && g.provider != "Ollama" && !approved {
+        s.chat.confirm = op.clone()
+        return
+    }
     if op == "send" {
         if s.query.trim().is_empty() || s.query.len() > 8192 { return }
         if s.chat.mode.is_empty() { s.chat.mode = "Chat" }
@@ -204,7 +253,7 @@ priv fn request_ai(mut s: State, op: str) {
     s.chat.error = ""
     s.chat.answer = ""
     let pair = bloodcast.ai.messages(s.chat.mode, g.language, s.chat.input, s.chat.prompt)
-    s.chat.queue.push(bloodcast.ai.Request { token: s.chat.serial, model: g.model.clone(), probe, system: pair.0.clone(), input: pair.1.clone(), previous_input: s.chat.previous_input.clone(), previous_answer: s.chat.previous_answer.clone(), timeout_s: g.timeout_s, context: g.context, predict: g.predict, temp: g.temp, keep: g.keep })
+    s.chat.queue.push(bloodcast.ai.Request { token: s.chat.serial, provider: g.provider.clone(), model: g.selected(), approved, probe, system: pair.0.clone(), input: pair.1.clone(), previous_input: s.chat.previous_input.clone(), previous_answer: s.chat.previous_answer.clone(), timeout_s: g.timeout_s, context: g.context, predict: if g.provider == "Ollama" { g.predict } else { g.cloud_tokens }, temp: g.temp, keep: g.keep })
 }
 
 pub fn State.ai_action(mut s: State, op: str, now: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
@@ -221,11 +270,54 @@ pub fn State.ai_action(mut s: State, op: str, now: u64) needs { std.sys.Fs, std.
     }
     if op == "settings" { s.chat.reset(); s.go("ai-settings", "", now); return }
     if op == "chat" { s.go("ai", "", now); return }
-    if s.chat.busy && op != "stop" && op != "toggle" { return }
+    if s.chat.busy && op != "stop" && op != "toggle" && op != "provider" { return }
     if !s.settings.ai.enabled && op != "toggle" { return }
+    if op.starts_with("pick:") && s.chat.picking {
+        let id = op[5..op.len()].clone()
+        if !s.chat.models.contains(id) || !bloodcast.ai.eligible(s.settings.ai.provider, id) { return }
+        match s.settings.ai.provider {
+            "OpenAI" => s.settings.ai.openai = id.clone()
+            "Anthropic" => s.settings.ai.anthropic = id.clone()
+            "Google" => s.settings.ai.google = id.clone()
+            _ => return
+        }
+        s.query = ""
+        s.chat.reset()
+        save_settings(mut s)
+        s.refresh(false, now)
+        return
+    }
     let changed = false
     match op {
-        "test" | "retry" | "send" => request_ai(mut s, op)
+        "test" | "retry" | "send" => request_ai(mut s, op, false)
+        "approve" => {
+            let action = s.chat.confirm.clone()
+            s.chat.confirm = ""
+            if action == "send" || action == "retry" { request_ai(mut s, action, true) }
+        }
+        "close-models" | "cancel-key" => { s.chat.reset(); s.query = "" }
+        "save-key" => s.chat.key_action = 2
+        "session-key" => s.chat.key_action = 3
+        "delete-key" => s.chat.key_action = 4
+        "confirm-key" => {
+            if s.chat.key_action == 4 { s.key_request("") }
+            else if s.chat.key_action >= 2 { s.chat.import_key = true }
+        }
+        "provider" => {
+            s.stop_ai()
+            s.chat.reset()
+            s.query = ""
+            s.chat.models = []
+            s.chat.status = "Not tested"
+            s.settings.ai.provider = match s.settings.ai.provider {
+                "Ollama" => "OpenAI", "OpenAI" => "Anthropic", "Anthropic" => "Google", _ => "Ollama"
+            }
+            changed = true
+        }
+        "cloud-length" => {
+            s.settings.ai.cloud_tokens = match s.settings.ai.cloud_tokens { 512 => 1024, 1024 => 2048, 2048 => 4096, 4096 => 8192, _ => 512 }
+            changed = true
+        }
         "stop" => { s.stop_ai(); s.query = s.chat.input.clone() }
         "mask" => s.query = masked(s.query)
         "clipboard" => if s.settings.ai.allow_clipboard { s.read_for_ai = true }
@@ -243,7 +335,8 @@ pub fn State.ai_action(mut s: State, op: str, now: u64) needs { std.sys.Fs, std.
         }
         "model" => {
             let n = s.chat.models.len()
-            if n == 0 { s.say("Test connection to find installed models", true, now); return }
+            if n == 0 { s.say("Test connection to find models", true, now); return }
+            if s.settings.ai.provider != "Ollama" { s.chat.picking = true; s.query = ""; s.refresh(false, now); return }
             let next: u64 = 0
             for i in 0..n { if s.chat.models[i] == s.settings.ai.model { next = (i + 1) % n } }
             s.settings.ai.model = s.chat.models[next].clone()
@@ -280,4 +373,15 @@ test "AI review hides likely credentials without splitting Unicode" {
     assert wrap_ai("Olá\0世界") == "Olá世界"
     assert quick_ai("airplane") is .None
     assert quick_ai("ask hello") == .Some("Chat")
+}
+
+pub fn State.key_request(mut s: State, key: str) {
+    let op = s.chat.key_action
+    s.chat.reset()
+    if s.page != "ai-settings" || s.settings.ai.provider == "Ollama" || op < 2 || op > 4 { return }
+    s.chat.models = []
+    s.chat.serial += 1
+    s.chat.busy = true
+    s.chat.probing = true
+    s.chat.queue.push(bloodcast.ai.Request { token: s.chat.serial, provider: s.settings.ai.provider.clone(), model: "", probe: true, operation: op, credential: key.clone() })
 }

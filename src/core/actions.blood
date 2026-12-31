@@ -79,6 +79,7 @@ pub fn State.reload_extensions(mut s: State) needs { std.sys.Fs } {
 
 /// Opens a page, or the home list when `id` is empty.
 pub fn State.go(mut s: State, id: str, query: str, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    if s.page == "ai-settings" { s.chat.reset() }
     if s.page == "ai" || s.page == "ai-settings" { s.stop_ai() }
     if s.page.is_empty() { s.home_query = s.query.clone() }
     s.page = id.clone()
@@ -381,7 +382,8 @@ priv fn accept(mut s: State, token: u64, move output: Output, now_ns: u64) needs
 pub fn State.clipped(mut s: State, text: str, now_ns: u64) needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
     let now_s = std.sys.Clock.wall().ns / 1_000_000_000
     if !s.private_copy.is_empty() && fingerprint(text) == s.private_copy { return }
-    if s.page == "ai" && s.visible { return }
+    if s.page == "ai-settings" || (s.page == "ai" && s.visible) { return }
+    if text.trim().starts_with("sk-") || text.trim().starts_with("AIza") { return }
     if !s.clips.add(text, now_s, s.settings.clipboard_limit) { return }
     save_clips(mut s)
     if s.visible && s.page == "clipboard" { s.refresh(true, now_ns) }
@@ -471,4 +473,22 @@ pub fn State.want_icons(mut s: State) {
             }
         }
     }
+}
+
+pub fn State.import_credential(mut s: State, raw: str) needs { std.sys.Fs } {
+    s.chat.import_key = false
+    let key = raw.trim()
+    if key.len() < 8 || key.len() > 2048 || key.contains("\0") {
+        s.chat.reset()
+        s.chat.status = "Copy only the API key and retry"
+        return
+    }
+    s.private_copy = fingerprint(raw)
+    let kept: Vec<bloodcast.store.Clip> = []
+    for item in s.clips.items { if item.text.trim() != key { kept.push(item.clone()) } }
+    if kept.len() != s.clips.items.len() {
+        s.clips.items = move kept
+        save_clips(mut s)
+    }
+    s.key_request(key)
 }

@@ -183,6 +183,8 @@ priv fn step(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, now: u64) needs 
     let clicked = m is .Click(_) || m is .Refocus || m is .Back || m is .Drag(_)
     match move m {
         .Typed(text) => {
+            s.chat.confirm = ""
+            if s.page == "ai-settings" && !s.chat.picking { return }
             if s.page == "ai" && (s.chat.busy || text.len() > 8192) {
                 s.say("Stop first or use at most 8192 bytes", true, now)
                 return
@@ -246,6 +248,11 @@ priv fn step(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, now: u64) needs 
         }
         .JobPoll => {}
         .Quit => s.quit = true
+    }
+    if s.chat.import_key {
+        let key = read_clipboard(s.desk.host)
+        s.import_credential(key)
+        s.refresh(false, now)
     }
     if s.read_for_ai {
         s.read_for_ai = false
