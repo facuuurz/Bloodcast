@@ -1,0 +1,13 @@
+namespace bloodcast.ai
+
+pub shareable extern service Cloud {
+    priv fn start(provider: u32, op: u32, @ptr path: [u8], @ptr body: [u8], timeout: u32) -> u64 = "bc_start"
+    priv fn read(handle: u64, @ptr mut out: [u8], capacity: u32, stop: i32) -> i32 = "bc_read"
+}
+
+test "native transport rejects unknown destinations before allocation" {
+    provide { Cloud } {
+        let empty: Vec<u8> = [0]
+        assert Cloud.start(3, 0, empty, empty, 1) == 0
+    }
+}

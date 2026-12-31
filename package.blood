@@ -29,6 +29,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
+            "bc_start", "bc_read",
             "statvfs",
             "GetSystemTimes",
             "GlobalMemoryStatusEx",
@@ -105,7 +106,7 @@ Package {
             "xcb_xfixes_query_version_reply",
             "xcb_xfixes_select_selection_input",
         ]
-        linux: Link { libs: ["xcb", "xcb-xfixes", "xcb-randr", "xcb-shape"] }
-        windows: Link { libs: ["user32", "shell32", "iphlpapi", "gdi32", "ole32", "comctl32", "dwmapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        linux: Link { libs: ["xcb", "xcb-xfixes", "xcb-randr", "xcb-shape", "curl"], ld_flags: ["cloud.o"] }
+        windows: Link { libs: ["user32", "shell32", "iphlpapi", "gdi32", "ole32", "comctl32", "dwmapi", "winhttp", "advapi32"], ld_flags: ["cloud.obj", "-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }
