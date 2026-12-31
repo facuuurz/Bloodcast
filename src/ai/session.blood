@@ -121,26 +121,26 @@ priv fn preferences_ai(s: State) -> Output {
     out.rows.push(choice("provider", "Provider", g.provider))
     if g.provider != "Ollama" {
         out.rows.push(Row { icon: .Shield, title: "Cloud · API charges may apply", sub: "You confirm each prompt. Test sends credentials only." })
+        out.rows.push(Row { icon: .Network, title: a.status.clone(), sub: "Connection / credential status" })
         out.rows.push(choice("save-key", "Set / Replace API Key", "OS vault"))
         out.rows.push(choice("session-key", "Use Temporary Key", "Memory only"))
         out.rows.push(choice("delete-key", "Delete API Key", g.provider))
         out.rows.push(choice("test", "Test Connection / Refresh Models", g.provider))
-        out.rows.push(Row { icon: .Network, title: a.status.clone(), sub: "Connection / credential status" })
         out.rows.push(choice("model", "Select Model", if g.selected().is_empty() { "Test first" } else { g.selected() }))
         out.rows.push(choice("chat", "Open Bloodcast AI", g.provider))
         out.rows.push(choice("cloud-length", "Output Budget", "${g.cloud_tokens} tokens"))
     } else {
-    out.rows.push(choice("test", "Test Connection", "127.0.0.1:11434"))
-    out.rows.push(Row { icon: .Network, title: a.status.clone(), sub: "Connection status" })
-    out.rows.push(choice("model", "Selected Model", g.model))
-    out.rows.push(choice("chat", "Open Bloodcast AI", "Local"))
-    if a.models.is_empty() {
-        out.rows.push(Row { icon: .Globe, title: "Install Ollama from ollama.com", sub: "Then run ollama pull qwen3:1.7b and test" })
-    }
-    out.rows.push(choice("length", "Response Length", "${g.predict} tokens"))
-    out.rows.push(choice("temp", "Temperature", "${g.temp} / 10"))
-    out.rows.push(choice("context", "Context Length", "${g.context} tokens"))
-    out.rows.push(choice("keep", "Keep Model Loaded", if g.keep { "Yes" } else { "No" }))
+        out.rows.push(choice("test", "Test Connection", "127.0.0.1:11434"))
+        out.rows.push(Row { icon: .Network, title: a.status.clone(), sub: "Connection status" })
+        out.rows.push(choice("model", "Selected Model", g.model))
+        out.rows.push(choice("chat", "Open Bloodcast AI", "Local"))
+        if a.models.is_empty() {
+            out.rows.push(Row { icon: .Globe, title: "Install Ollama from ollama.com", sub: "Then run ollama pull qwen3:1.7b and test" })
+        }
+        out.rows.push(choice("length", "Response Length", "${g.predict} tokens"))
+        out.rows.push(choice("temp", "Temperature", "${g.temp} / 10"))
+        out.rows.push(choice("context", "Context Length", "${g.context} tokens"))
+        out.rows.push(choice("keep", "Keep Model Loaded", if g.keep { "Yes" } else { "No" }))
     }
     out.rows.push(choice("language", "Translation Target / Preferred Language", g.language))
     out.rows.push(choice("timeout", "Request Timeout", "${g.timeout_s} s"))
@@ -253,7 +253,12 @@ priv fn request_ai(mut s: State, op: str, approved: bool) {
     s.chat.error = ""
     s.chat.answer = ""
     let pair = bloodcast.ai.messages(s.chat.mode, g.language, s.chat.input, s.chat.prompt)
-    s.chat.queue.push(bloodcast.ai.Request { token: s.chat.serial, provider: g.provider.clone(), model: g.selected(), approved, probe, system: pair.0.clone(), input: pair.1.clone(), previous_input: s.chat.previous_input.clone(), previous_answer: s.chat.previous_answer.clone(), timeout_s: g.timeout_s, context: g.context, predict: if g.provider == "Ollama" { g.predict } else { g.cloud_tokens }, temp: g.temp, keep: g.keep })
+    s.chat.queue.push(bloodcast.ai.Request {
+        token: s.chat.serial, provider: g.provider.clone(), model: g.selected(), approved, probe,
+        system: pair.0.clone(), input: pair.1.clone(), previous_input: s.chat.previous_input.clone(),
+        previous_answer: s.chat.previous_answer.clone(), timeout_s: g.timeout_s, context: g.context,
+        predict: if g.provider == "Ollama" { g.predict } else { g.cloud_tokens }, temp: g.temp, keep: g.keep
+    })
 }
 
 pub fn State.ai_action(mut s: State, op: str, now: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {

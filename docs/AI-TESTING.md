@@ -43,3 +43,5 @@ Run `python3 scripts/cloud-test.py --blood` on the Ubuntu build image. The scrip
 Run `python scripts/check-vault.py` on a disposable Windows desktop or follow the isolated D-Bus step in the Linux workflow. Read the output to distinguish successful persistence from session-only fallback. The test uses random, disposable targets.
 
 Before publishing, manually verify each provider with a separate authorized test account and a low spending limit. Confirm the account and model, send a harmless translation, stop a long answer, revoke the key, check the denial, then delete it. Repeat on both desktops. Use a fresh profile, check clipboard and settings files, and verify local Qwen3 on a disconnected machine. Never attach keys or raw prompts to a report.
+
+For the Linux integration branch, a commit marked `[offline-ai]` also opts into the real 0.6B run. The verified downloads complete first. A new network namespace then exposes only loopback, and both Ollama and the harness run under the original runner user.

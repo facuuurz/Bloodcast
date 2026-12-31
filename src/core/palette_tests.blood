@@ -460,6 +460,11 @@ test "cloud approval is one-shot and switching drops pending work and private co
         assert !s.ai_receive(bloodcast.ai.Event { token: 1, text: "stale" })
         s.go("ai-settings", "", 1)
         s.ai_action("session-key", 1)
+        s.hide()
+        s.clipped("synthetic-private-value", 1)
+        s.show(1)
+        assert s.page == "ai-settings" && s.chat.key_action == 3 && s.clips.items.is_empty()
+        assert s.chat.queue.is_empty() && !s.chat.import_key
         s.import_credential("synthetic-private-value")
         assert s.chat.queue[0].operation == 3
         let settings = std.sys.Fs.read_text("/c/settings.json")?

@@ -175,6 +175,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         for folder in ["src", "assets"]:
             shutil.copytree(folder, d/folder)
         shutil.copy("package.blood", d)
+        shutil.copy("package.lock", d)
         (d/"scripts").mkdir()
         (d/"scripts/cloud.c").write_text("#define BC_NO_VAULT\n" + source)
         entry = d/"src/ai/harness.blood"

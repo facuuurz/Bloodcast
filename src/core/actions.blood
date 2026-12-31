@@ -133,7 +133,10 @@ pub fn State.back(mut s: State, now_ns: u64) needs { std.sys.Clock, std.sys.Rand
 pub fn State.hide(mut s: State) {
     s.visible = false
     s.stop_ai()
+    // Remember only the import dialog while switching to the key manager.
+    let pending = s.chat.key_action
     s.chat.reset()
+    if s.page == "ai-settings" && (pending == 2 || pending == 3) { s.chat.key_action = pending }
     s.read_for_ai = false
     if s.page == "ai" || (s.page.is_empty() && quick_ai(s.query.trim()) is .Some(_)) {
         s.query = ""
@@ -148,6 +151,11 @@ pub fn State.show(mut s: State, now_ns: u64) needs { std.sys.Clock, std.sys.Rand
     s.shows += 1
     s.toast = ""
     s.home_query = ""
+    if s.page == "ai-settings" && s.chat.key_action != 0 {
+        s.query = ""
+        s.refresh(false, now_ns)
+        return
+    }
     s.go("", "", now_ns)
 }
 
@@ -383,7 +391,7 @@ pub fn State.clipped(mut s: State, text: str, now_ns: u64) needs { std.sys.Clock
     let now_s = std.sys.Clock.wall().ns / 1_000_000_000
     if !s.private_copy.is_empty() && fingerprint(text) == s.private_copy { return }
     if s.page == "ai-settings" || (s.page == "ai" && s.visible) { return }
-    if text.trim().starts_with("sk-") || text.trim().starts_with("AIza") { return }
+    if text.trim().starts_with("sk-") || text.trim().starts_with("AIza") || text.trim().starts_with("AQ.") { return }
     if !s.clips.add(text, now_s, s.settings.clipboard_limit) { return }
     save_clips(mut s)
     if s.visible && s.page == "clipboard" { s.refresh(true, now_ns) }
@@ -482,6 +490,13 @@ pub fn State.import_credential(mut s: State, raw: str) needs { std.sys.Fs } {
         s.chat.reset()
         s.chat.status = "Copy only the API key and retry"
         return
+    }
+    for i in 0..key.len() {
+        if key.byte(i) < 33 || key.byte(i) > 126 {
+            s.chat.reset()
+            s.chat.status = "Copy only the API key and retry"
+            return
+        }
     }
     s.private_copy = fingerprint(raw)
     let kept: Vec<bloodcast.store.Clip> = []

@@ -48,5 +48,5 @@ jobs:
           name: linux-smoke
           path: /tmp/bloodcast-smoke.*/*.png
       - name: Optional local model integration
-        if: github.event_name == 'workflow_dispatch' && inputs.real_ai
+        if: (github.event_name == 'workflow_dispatch' && inputs.real_ai) || (github.ref_name == 'feature/ai-byok-0.3' && contains(github.event.head_commit.message, '[offline-ai]'))
         run: bash scripts/ai-real-ci.sh
