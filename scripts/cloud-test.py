@@ -1,5 +1,8 @@
 """Exercise the Linux bridge over verified loopback TLS. No real keys or external calls."""
 import ctypes as C
+import json
+import shutil
+import sys
 import os
 import secrets
 import ssl
@@ -18,9 +21,53 @@ sample = 'data: {"text":"café 日本語"}\r\n\r\n'.encode()
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
-        pass
+
+    def adapter(self):
+        fields = [self.headers.get(x) for x in ("Authorization", "x-api-key", "x-goog-api-key")]
+        p = next(i for i, field in enumerate(fields) if field)
+        assert fields[p] == ("Bearer " if p == 0 else "") + "fixture-only"
+        model = ("gpt-test", "claude-test", "gemini-test")[p]
+        if self.command == "GET":
+            assert self.path == ("/v1/models", "/v1/models?limit=1000", "/v1beta/models?pageSize=1000")[p]
+            page = {"data": [{"id": model}]} if p != 2 else {"models": [
+                {"name": "models/" + model, "supportedGenerationMethods": ["generateContent"]}]}
+            payload = json.dumps(page).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        assert self.path == ("/v1/responses", "/v1/messages",
+                             "/v1beta/models/gemini-test:streamGenerateContent?alt=sse")[p]
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert "Hello" in json.dumps(body) and "fixture-only" not in json.dumps(body)
+        if p < 2:
+            assert body["model"] == model and body["stream"]
+        if p == 0:
+            assert body["store"] is False
+        def chunk(value):
+            return ({"type": "response.output_text.delta", "delta": value},
+                    {"type": "content_block_delta", "delta": {"type": "text_delta", "text": value}},
+                    {"candidates": [{"content": {"parts": [{"text": value}]}}]})[p]
+        end = ({"type": "response.completed"}, {"type": "message_stop"},
+               {"candidates": [{"finishReason": "STOP"}]})[p]
+        frames = [("data: " + json.dumps(item, ensure_ascii=False) + "\n\n").encode()
+                  for item in [chunk("Árbol"), chunk(" 日本語"), end]]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(sum(map(len, frames))))
+        self.end_headers()
+        try:
+            self.wfile.write(frames[0])
+            self.wfile.flush()
+            time.sleep(.35)
+            self.wfile.write(b"".join(frames[1:]))
+        except OSError:
+            pass
 
     def do_GET(self):
+        if self.path.startswith("/v1"):
+            return self.adapter()
         p, case = self.path.strip("/").split("/")
         index = int(p)
         fields = [self.headers.get(x) for x in ("Authorization", "x-api-key", "x-goog-api-key")]
@@ -124,4 +171,18 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     for p in range(3):
         assert call(p, 4)[0] == -10
         assert call(p, 0)[0] == -4
+    if "--blood" in sys.argv:
+        for folder in ["src", "assets"]:
+            shutil.copytree(folder, d/folder)
+        shutil.copy("package.blood", d)
+        (d/"scripts").mkdir()
+        (d/"scripts/cloud.c").write_text("#define BC_NO_VAULT\n" + source)
+        entry = d/"src/ai/harness.blood"
+        line = "code = run(args[0], jobs, done, cancel)"
+        assert line in entry.read_text()
+        entry.write_text(entry.read_text().replace(line, "code = cloud_fixture(jobs, done, cancel)") +
+                         "\n" + Path("scripts/cloud-fixture.blood").read_text())
+        subprocess.run(["blood", "build", "bloodcast.ai.harness.main", "-o", "fixture"], cwd=d, check=True)
+        subprocess.run(["./fixture", "cloud"], cwd=d, check=True, timeout=35)
+        print("All three simulated providers passed through the compiled Blood worker")
     server.shutdown()

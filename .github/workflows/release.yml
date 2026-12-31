@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - run: python scripts/check-vault.py
       - name: Install Blood
         shell: pwsh
         run: |
@@ -62,7 +63,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash scripts/ci-linux-setup.sh
-      - run: python3 scripts/cloud-test.py
+      - run: python3 scripts/cloud-test.py --blood
+      - name: Isolated Linux vault
+        run: |
+          export HOME=$(mktemp -d)
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          dbus-run-session -- bash -ec 'echo temporary | gnome-keyring-daemon --unlock --components=secrets; python3 scripts/check-vault.py'
       - run: blood test
       - run: blood build bloodcast.ai.harness.main -o ai-harness
       - run: python3 scripts/ai-integration.py ./ai-harness

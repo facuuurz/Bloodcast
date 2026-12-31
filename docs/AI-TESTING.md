@@ -35,3 +35,11 @@ The real harness also accepts `--model qwen3:4b` or `--model qwen3:8b` using 102
 Windows can run an optional real-model test on the existing disposable runner via the real_ai dispatch input or a push containing [real-windows] in the head commit message on feature/bloodcast-ai. The script verifies the official standalone archive and model before inference. This never downloads anything on a launcher user's machine.
 
 Use `--model qwen3:4b-instruct` for the instruction-tuned 4B variant. On the December 2026 qwen3:4b manifest (359d7dd4bcda), the last assistant turn starts with an unconditional reasoning prefill. A two-word translation contained the expected words yet exhausted the output budget with 669 characters instead of a usable answer. The launcher excludes templates with this pattern. The simulated forced_thinking case checks that no chat is sent. Relevance matches alone can be false positives.
+
+## v0.3 cloud verification
+
+Run `python3 scripts/cloud-test.py --blood` on the Ubuntu build image. The script starts a TLS server on an ephemeral loopback port and rewrites only a private temporary build to trust its generated certificate and connect there. It exercises the compiled Blood worker, request bodies, model discovery, Unicode SSE and cancellation for three simulated services. The native bridge tests additionally cover untrusted certificates, redirects, status errors, timeouts, truncation, isolation, memory-only fallback and 100 sequential requests. Neither a fixture response nor throughput on loopback demonstrates real inference performance.
+
+Run `python scripts/check-vault.py` on a disposable Windows desktop or follow the isolated D-Bus step in the Linux workflow. Read the output to distinguish successful persistence from session-only fallback. The test uses random, disposable targets.
+
+Before publishing, manually verify each provider with a separate authorized test account and a low spending limit. Confirm the account and model, send a harmless translation, stop a long answer, revoke the key, check the denial, then delete it. Repeat on both desktops. Use a fresh profile, check clipboard and settings files, and verify local Qwen3 on a disconnected machine. Never attach keys or raw prompts to a report.

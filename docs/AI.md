@@ -2,13 +2,22 @@
 
 Bloodcast works without an account, API key or model. Local AI starts off. It uses memory and CPU or GPU separately from the launcher.
 
-## First run
+## Cloud setup on Windows and Linux
+
+1. Enable AI. Press **Provider** to cycle from Ollama to OpenAI, Anthropic or Google. Switching clears the conversation and model list. Each provider remembers its own model. Switching alone contacts nobody.
+2. Create an API key with the [OpenAI platform](https://platform.openai.com/api-keys), [Claude Console](https://platform.claude.com/) or [Google AI Studio](https://aistudio.google.com/apikey). Check billing and limits separately from any chat subscription.
+3. Open **Set / Replace API Key** or **Use Temporary Key**. Copy only the key, return and select the confirmation row. Import removes matching Bloodcast clipboard entries, including pins. Clear your system clipboard and other clipboard histories. Never put keys in the search field or settings file.
+4. Check the status. Persistent storage uses Windows Credential Manager or Linux Secret Service via libsecret. When unavailable, the replacement is temporary. A previous saved key can return after quitting. **Delete API Key** clears the override and requests removal from the vault. Verify unsuccessful removals in the system key manager. Revoke compromised keys at the provider.
+5. **Test Connection / Refresh Models** sends authentication to list models. Select **Select Model**, filter by typing and choose an entry. A listed model may still reject generation because of account, region or endpoint restrictions. Adjust output budget and timeout. Reasoning may consume part of the budget.
+6. Open Bloodcast AI and use any action below. Read the destination and cost notice, then confirm with Enter or cancel with Escape. A retry requires a new confirmation and can incur another charge. Stopping delivery cannot undo processing that has already happened.
+
+## First run with Ollama
 
 1. Install [Ollama](https://ollama.com/download) on Windows or Linux. Start the app or run `ollama serve` if no service is running. For local-only operation set `OLLAMA_NO_CLOUD=1` in the environment of the **service** and restart it. See [Ollama FAQ](https://docs.ollama.com/faq).
 2. Choose a download yourself. Run `ollama pull qwen3:1.7b` for the default. Other supported tags are `qwen3:0.6b` for less memory, `qwen3:4b-instruct` and `qwen3:8b` for larger machines. See [test coverage](AI-TESTING.md) for real inference checks. The launcher never downloads or starts anything.
-3. Press Alt+Space, open Settings → AI and select Enable Local AI. Run Test Connection. Select Selected Model repeatedly to cycle through verified tags. Open Bloodcast AI.
+3. Press Alt+Space, open Settings → AI and select Enable AI. Run Test Connection. Select Selected Model repeatedly to cycle through verified tags. Open Bloodcast AI.
 4. Adjust the target language, token budget, temperature in tenths, context, per-request timeout and Keep Model Loaded. Off requests immediate eviction after generation. On asks for five minutes. Ollama controls residency across clients.
-5. Toggle Enable Local AI again to disable it. Models remain on disk. No Internet is needed for local inference after installation.
+5. Toggle Enable AI again to disable it. Models remain on disk. No Internet is needed for local inference after installation.
 
 ## Keyboard
 

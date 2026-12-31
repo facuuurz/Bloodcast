@@ -15,7 +15,7 @@ blood build bloodcast.main -o bloodcast.exe
 ## Linux
 
 ```sh
-sudo apt install clang-19 lld-19 patchelf mesa-vulkan-drivers libwayland-dev libfreetype-dev libharfbuzz-dev \
+sudo apt install libcurl4-openssl-dev libsecret-1-dev clang-19 lld-19 patchelf mesa-vulkan-drivers libwayland-dev libfreetype-dev libharfbuzz-dev \
   libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev
 # wgpu-native v29: copy include/webgpu to /usr/local/include and libwgpu_native.so to /usr/local/lib
 export BLOOD_CC=clang-19
@@ -40,6 +40,6 @@ GitHub's Windows machines have no GPU, and Windows 11 leaves out its rounded fra
 
 `assets/bloodcast.svg` is the drawing, and `assets/bloodcast-small.svg` a simpler one for 32 pixels and less. `scripts/make-icon.sh` turns them into the `.ico` that `package.blood` puts into the Windows program.
 
-## Local AI
+## AI
 
-No extra dependencies are needed to build the launcher. See [AI testing](AI-TESTING.md) for the separate test executable, Python fixtures and optional real inference. Production archives contain neither the test server nor model files.
+Blood compiles scripts/cloud.c via package.blood. Windows uses WinHTTP and Advapi32 from the SDK. Linux builds use the Ubuntu x86-64 include paths for libsecret and GLib. At runtime libcurl is required and libsecret is optional. See [AI testing](AI-TESTING.md) for the separate test executable, Python fixtures and optional real inference. Production archives contain neither the test server nor model files.

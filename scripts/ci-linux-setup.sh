@@ -2,7 +2,7 @@
 # Installs what a clean Ubuntu 24.04 runner needs to build and test Bloodcast.
 set -euo pipefail
 sudo apt-get update -q
-sudo apt-get install -y -q libcurl4-openssl-dev libsecret-1-dev clang-19 lld-19 patchelf mesa-vulkan-drivers libwayland-dev libfreetype-dev \
+sudo apt-get install -y -q libcurl4-openssl-dev libsecret-1-dev gnome-keyring dbus-x11 clang-19 lld-19 patchelf mesa-vulkan-drivers libwayland-dev libfreetype-dev \
   libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-randr0-dev \
   libxcb-xfixes0-dev libxcb-shape0-dev xvfb openbox picom hsetroot x11-utils xdotool xclip imagemagick fonts-inter
 work=$(mktemp -d); cd "$work"

@@ -26,11 +26,13 @@ static const char *hosts[]={"api.openai.com","api.anthropic.com","generativelang
 static const char *headers[]={"Authorization: Bearer ","x-api-key: ","x-goog-api-key: "};
 static char memory[3][MAX_KEY+1];
 static int suppressed[3];
-static atomic_int active;
+// A cancelled synchronous OS call may take time to unwind. Limit outstanding
+// threads, and serialize only access to the keyring and session overrides.
+static atomic_int active, vault_busy;
 typedef struct {
     int p, op, timeout;
     char path[1024], payload[196609], auth[MAX_KEY+64];
-    atomic_int stop, result;
+    atomic_int stop, result, refs;
     atomic_size_t written;
     size_t read;
     unsigned char data[MAX_BODY];
@@ -204,7 +206,7 @@ done:
 }
 #endif
 
-static int execute(Job *j){
+static int prepare(Job *j){
     int p=j->p;
     if(j->op==DELETE_KEY){
         wipe(memory[p],sizeof memory[p]);
@@ -227,10 +229,17 @@ static int execute(Job *j){
     int result=MISSING;
     if(valid(key)){
         snprintf(j->auth,sizeof j->auth,"%s%s",headers[p],key);
-        result=j->stop?CANCEL:exchange(j);
+        result=0;
     }
     wipe(key,sizeof key);
     return result;
+}
+
+static void release_job(Job *j){
+    if(atomic_fetch_sub(&j->refs,1)!=1) return;
+    wipe(j->data,j->written);
+    free(j);
+    atomic_fetch_sub(&active,1);
 }
 
 #ifdef _WIN32
@@ -240,19 +249,28 @@ static void *worker(void *arg)
 #endif
 {
     Job *j=arg;
-    int rc=execute(j);
+    int rc=j->stop?CANCEL:prepare(j);
+    atomic_store(&vault_busy,0);
+    if(!rc) rc=j->stop?CANCEL:exchange(j);
     wipe(j->auth,sizeof j->auth);
     wipe(j->payload,sizeof j->payload);
     atomic_store(&j->result,rc);
+    release_job(j);
     return 0;
 }
 
 uint64_t bc_start(uint32_t p,uint32_t op,const char *path,const char *payload,uint32_t timeout){
     if(p>=3 || op>DELETE_KEY || timeout<1 || timeout>300 || strlen(path)>=1024 ||
        strlen(payload)>196608 || (op==GET_MODELS && *payload) || (op==GENERATE && !*payload)) return 0;
-    if(atomic_exchange(&active,1)) return 0;
+    if(atomic_exchange(&vault_busy,1)) return 0;
+    if(atomic_fetch_add(&active,1)>=3){
+        atomic_fetch_sub(&active,1);
+        atomic_store(&vault_busy,0);
+        return 0;
+    }
     Job *j=calloc(1,sizeof *j);
     if(j){
+        j->refs=2;
         j->p=p;j->op=op;j->timeout=timeout;
         strcpy(j->path,path);strcpy(j->payload,payload);
 #ifdef _WIN32
@@ -264,25 +282,24 @@ uint64_t bc_start(uint32_t p,uint32_t op,const char *path,const char *payload,ui
 #endif
         wipe(j,sizeof *j);free(j);
     }
-    atomic_store(&active,0);
+    atomic_fetch_sub(&active,1);
+    atomic_store(&vault_busy,0);
     return 0;
 }
 
 // Negative return consumes the handle. Zero means the worker is still running.
 int32_t bc_read(uint64_t handle,unsigned char *out,uint32_t capacity,int32_t stop){
     Job *j=(Job*)(uintptr_t)handle;
-    if(stop) j->stop=1;
+    if(stop){ j->stop=1;release_job(j);return CANCEL; }
     int rc=atomic_load(&j->result);
     size_t n=atomic_load(&j->written)-j->read;
-    if(!stop && n && (!rc || rc==END)){
+    if(n && (!rc || rc==END)){
         if(n>capacity) n=capacity;
         memcpy(out,j->data+j->read,n);
         j->read+=n;
         return (int32_t)n;
     }
     if(!rc) return 0;
-    wipe(j->data,j->written);
-    free(j);
-    atomic_store(&active,0);
-    return stop?CANCEL:rc;
+    release_job(j);
+    return rc;
 }

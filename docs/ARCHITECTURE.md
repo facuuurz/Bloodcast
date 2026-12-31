@@ -84,3 +84,16 @@ A fourth worker blocks on a dedicated channel. Only an explicit test or submissi
 * `src/ai/transport.blood` validates local models and streams UTF-8 NDJSON over Blood's single-hop HTTP client. An active-only watcher checks cancellation every 20 ms. Closing the jobs channel interrupts pending work.
 * `src/ai/harness.blood` is a separate test entry point. It cannot be launched through a palette action.
 * Only preferences and user-authored templates live under `settings.json` → `ai`. No model text becomes an Action, URL or path.
+
+## Cloud AI
+
+The palette produces one immutable Request per approved send. The worker routes Ollama directly to the original loopback client. Cloud requests use providers.blood for typed JSON, model filtering and byte-oriented SSE framing. cloud.blood owns the capability, cancellation, polling and sanitized error mapping. scripts/cloud.c isolates OS vault and verified HTTPS calls on a native thread. No SDK, executable helper or model weights are bundled.
+
+| Provider | Discovery | Generation | Text event | Completion |
+|---|---|---|---|---|
+| [OpenAI](https://developers.openai.com/api/docs/guides/streaming-responses) | /v1/models | /v1/responses | response.output_text.delta | response.completed |
+| [Anthropic](https://platform.claude.com/docs/en/build-with-claude/streaming) | /v1/models | /v1/messages | content_block_delta | message_stop |
+| [Google](https://ai.google.dev/api/generate-content) | /v1beta/models | streamGenerateContent with alt=sse | candidates[0].content.parts | STOP |
+| [Ollama](https://docs.ollama.com/api/chat) | /api/tags and /api/show | /api/chat | message.content | done |
+
+To add a provider, give it an isolated vault target, fixed host and authentication scheme, an explicit settings slot, model validation, body encoder, terminal event and adversarial fixtures. Never use a user-supplied URL for credentials.
