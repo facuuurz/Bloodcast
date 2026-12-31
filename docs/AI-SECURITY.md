@@ -9,3 +9,9 @@ Following [OWASP guidance](https://genai.owasp.org/llmrisk/llm01-prompt-injectio
 * The UI accepts up to 8,192 bytes. The worker separately bounds input, system message, history, context, generation, timeout, headers, HTTP body (2 MiB), NDJSON line and cumulative content (64 KiB each), and frames (4,096). One worker serializes generation. No system-wide cap is imposed on Ollama.
 * No transcript or prompt logging in Bloodcast. A private copy is excluded from the launcher's clipboard history using its last fingerprint. The operating system and other clipboard managers may retain copies. Text copied **before** opening the AI page may already be stored in unencrypted clipboard.json. Clear entries manually, including pins. Secret warnings are heuristic.
 * Disabling AI does not disable the unrelated HTTP utility, operating system features or user-approved extensions. The Lua sandbox and its separate restricted HTTP client are unchanged.
+
+## Cloud boundaries
+
+Only deliberate connection tests and confirmed sends use external endpoints. Authorization headers are constructed inside the native bridge. It disables proxy discovery and redirects and relies on WinHTTP or libcurl for certificate and hostname checks. Provider errors are mapped to fixed messages. Stream input is capped at 2 MiB per request, 256 KiB per event and 64 KiB of displayed text. Partial or malformed results fail closed. A generation is never automatically replayed. Retry manually after reviewing the cost.
+
+The launcher trusts the desktop session, OS trust roots, clipboard and installed libraries. Session keys are isolated by provider. Native scratch buffers are cleared after use, but the platform, clipboard and Blood runtime can make copies. Memory-only mode does not protect against malware running as the user. See [privacy](PRIVACY.md).

@@ -14,6 +14,11 @@ pub struct Template { pub name: str, pub prompt: str }
 
 @derive(std.Json, Eq)
 pub struct LocalAI {
+    pub provider: str = "Ollama"
+    pub openai: str = ""
+    pub anthropic: str = ""
+    pub google: str = ""
+    pub cloud_tokens: u64 = 2048
     pub enabled: bool = false
     pub model: str = "qwen3:1.7b"
     pub language: str = "English"
@@ -24,6 +29,16 @@ pub struct LocalAI {
     pub allow_clipboard: bool = true
     pub timeout_s: u64 = 90
     pub templates: Vec<Template> = []
+}
+
+pub fn LocalAI.selected(g: LocalAI) -> str {
+    match g.provider {
+        "Ollama" => g.model.clone()
+        "OpenAI" => g.openai.clone()
+        "Anthropic" => g.anthropic.clone()
+        "Google" => g.google.clone()
+        _ => ""
+    }
 }
 
 @derive(std.Json, Eq)

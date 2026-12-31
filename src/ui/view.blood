@@ -309,7 +309,7 @@ priv fn footer(mut v: ui.View<Msg>, s: State, t: bloodcast.look.Palette, now_ns:
         let toast = !s.toast.is_empty() && now_ns < s.toast_until
         let drop = v.style(ui.Style { bg: .Some(if toast && s.toast_bad { t.bad } else if toast { ui.Color.from_rgb(0x35a16b, 1.0) } else { t.accent }), radius: 4.0 })
         v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: drop })
-        let left = if toast { s.toast.clone() } else if s.page.is_empty() { "Bloodcast" } else if s.page == "ai-settings" { "Local AI" } else if s.command(s.page) is .Some(i) { s.commands[i].title.clone() } else { "Permissions" }
+        let left = if toast { s.toast.clone() } else if s.page.is_empty() { "Bloodcast" } else if s.page == "ai-settings" { s.settings.ai.provider.clone() } else if s.command(s.page) is .Some(i) { s.commands[i].title.clone() } else { "Permissions" }
         v.text_box("left", left, .Fill, .Hug, if toast { strong } else { muted })
         if s.sel < s.rows.len() && s.detail.is_empty() || (!s.detail.is_empty() && !s.rows.is_empty()) {
             let r = s.rows[std.num.min(s.sel, s.rows.len() - 1)]

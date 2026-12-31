@@ -11,3 +11,9 @@
 | Return to ordinary search | Use Escape twice from the response. Disable local AI under Settings → AI. |
 
 If a model requires thinking despite think=false, use `ollama pull qwen3:4b-instruct` or select a compatible 1.7B tag. Test the connection again. The original model is left intact.
+
+## Cloud
+
+- A session-only message means the key expires when Bloodcast quits. Unlock the Linux keyring or check Credential Manager and replace the key again to persist it.
+- For 401 or 403, check the project, key and model permissions. For 429 check usage and billing, then wait before retrying. A 400 can also indicate an invalid Google key or incompatible model.
+- For interrupted answers, check the certificate chain and network, try a larger output budget and retry manually. The native cloud transports use direct HTTPS without proxy discovery. No prompt is rerouted.

@@ -2,6 +2,10 @@
 namespace bloodcast.ai
 
 pub struct Request {
+    pub provider: str = "Ollama"
+    pub approved: bool = false
+    pub credential: str = ""
+    pub operation: u32 = 0
     pub token: u64
     pub model: str
     pub probe: bool = false
@@ -263,12 +267,17 @@ priv fn perform(q: Request, done: std.sync.Channel<Event>, tok: std.tasks.Cancel
 /// No idle polling. A watcher exists only during an active operation and interrupts even a
 /// blocked read. Tokens increase across jobs, so a cancellation racing the next job is retained.
 pub fn serve(jobs: std.sync.Channel<Request>, done: std.sync.Channel<Event>, cancel: std.sync.Channel<u64>)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    needs { Cloud, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
     let cancelled: u64 = 0
     loop {
         let q = jobs.recv() catch { _ => return }
         if jobs.is_closed() { return }
         while (cancel.try_recv()).ok() is .Some(id) { cancelled = std.num.max(cancelled, id) }
+        if q.provider != "Ollama" {
+            let result = cloud(q, jobs, done, cancel, mut cancelled)
+            let _ = done.send(move result)
+            continue
+        }
         if q.token <= cancelled {
             let _ = done.send(Event { token: q.token, error: "Cancelled" })
             continue

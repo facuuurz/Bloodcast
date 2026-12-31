@@ -1,7 +1,7 @@
 /// Bloodcast: a native command launcher written in Blood.
 Package {
     name: "bloodcast"
-    version: "0.2.0"
+    version: "0.3.0"
     src: "src"
     entry: "bloodcast.main"
     windows: Windows {
@@ -29,6 +29,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
+            "bc_start", "bc_read",
             "statvfs",
             "GetSystemTimes",
             "GlobalMemoryStatusEx",
@@ -105,7 +106,7 @@ Package {
             "xcb_xfixes_query_version_reply",
             "xcb_xfixes_select_selection_input",
         ]
-        linux: Link { libs: ["xcb", "xcb-xfixes", "xcb-randr", "xcb-shape"] }
-        windows: Link { libs: ["user32", "shell32", "iphlpapi", "gdi32", "ole32", "comctl32", "dwmapi"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        linux: Link { c_sources: ["scripts/cloud.c"], c_flags: ["-std=c23", "-I/usr/include/libsecret-1", "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include"], libs: ["xcb", "xcb-xfixes", "xcb-randr", "xcb-shape", "curl"] }
+        windows: Link { c_sources: ["scripts/cloud.c"], c_flags: ["-std=c23"], libs: ["user32", "shell32", "iphlpapi", "gdi32", "ole32", "comctl32", "dwmapi", "winhttp", "advapi32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

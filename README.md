@@ -6,13 +6,11 @@ No Electron, no browser engine, no bundled runtime: one small native program. Se
 
 ![Bloodcast](docs/images/home.jpg)
 
-## Optional local AI
+## Optional AI
 
-Available starting in v0.2.0. Older release archives do not include local AI.
+AI starts off. **Settings → AI → Enable AI** defaults to local Ollama with Qwen3. Once installed, this works offline without a key. For cloud inference select OpenAI, Anthropic or Google, import your own API key, test the connection and choose a text model. Cloud requests require confirmation and may incur API charges. There is no automatic fallback.
 
-[Guía paso a paso para Windows en español](docs/AI-WINDOWS-ES.md)
-
-[Bloodcast AI](docs/AI.md) uses a separately installed Ollama and Qwen3. It starts off. Enable it in Settings → AI, test the connection and select an installed model. Try `ai What is Docker?`. Press Enter to review, then Enter again to send. See [privacy](docs/AI-SECURITY.md) before pasting private data.
+Try `translate to Spanish Good morning`. Review the input before sending. Read [setup](docs/AI.md), [instrucciones en español](docs/AI-WINDOWS-ES.md) and [privacy](docs/PRIVACY.md) before copying sensitive text.
 
 ## What it does
 
@@ -30,7 +28,7 @@ Available starting in v0.2.0. Older release archives do not include local AI.
 Download the archive for your system from the [releases](../../releases), or from the artifacts of the latest [Actions run](../../actions), unpack it and run `bloodcast`. It starts hidden: press **Alt+Space**.
 
 * **Windows 10 and 11, x86-64.** The program is not signed, so Windows asks before the first start. See [below](#windows-protected-your-pc).
-* **Linux, x86-64, X11.** Needs glibc 2.38 or newer and a Vulkan driver. On Wayland, bind a key to `bloodcast toggle` in your compositor. See [limitations](docs/LIMITATIONS.md).
+* **Linux, x86-64, X11.** Needs system libcurl 4, glibc 2.38 or newer and a Vulkan driver. On Wayland, bind a key to `bloodcast toggle` in your compositor. See [limitations](docs/LIMITATIONS.md).
 
 Drag the window by the empty parts of its top or bottom bar. It opens where you left it.
 
@@ -43,7 +41,7 @@ SmartScreen shows this message for programs that have no signature and that few 
 First check that your download is the one published here. In PowerShell, compare this with the line for the same file in `SHA256SUMS.txt`, next to the download:
 
 ```powershell
-Get-FileHash .\bloodcast-0.2.0-windows-x86_64.zip
+Get-FileHash .\bloodcast-0.3.0-windows-x86_64.zip
 ```
 
 If they match, unpack it, start `bloodcast.exe`, choose **More info** and then **Run anyway**. If they do not match, delete the file.
@@ -66,7 +64,7 @@ cp bloodcast.svg ~/.local/share/icons/hicolor/scalable/apps/
 
 ### Uninstall
 
-1. In Settings, turn off **Start With the System** if you turned it on.
+1. Delete saved keys for each cloud provider in Settings → AI. In Settings, turn off **Start With the System** if you turned it on.
 2. Press Ctrl+Q with the window open.
 3. Delete the folder you unpacked.
 4. Delete your settings and history: `%APPDATA%\Bloodcast` on Windows, `~/.config/bloodcast` and `~/.local/share/bloodcast` on Linux.

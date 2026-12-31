@@ -12,3 +12,5 @@ The Windows program links only system libraries. The Linux program also uses the
 ## Optional local components
 
 [Ollama](https://github.com/ollama/ollama/blob/main/LICENSE) (MIT) runs separately. The [Qwen3 tags](https://ollama.com/library/qwen3) correspond to the upstream [0.6B](https://huggingface.co/Qwen/Qwen3-0.6B), [1.7B](https://huggingface.co/Qwen/Qwen3-1.7B), [4B](https://huggingface.co/Qwen/Qwen3-4B) and [8B](https://huggingface.co/Qwen/Qwen3-8B) models published under Apache 2.0. Bloodcast distributes neither Ollama nor weights. Check the terms of the exact local build before redistributing it.
+
+Linux uses the system [libcurl](https://curl.se/docs/copyright.html) for cloud HTTPS and optionally [libsecret](https://gnome.pages.gitlab.gnome.org/libsecret/) for Secret Service. Neither is redistributed. Windows uses WinHTTP and Credential Manager. Third-party API terms and fees apply when using a cloud provider.

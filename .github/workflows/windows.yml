@@ -1,7 +1,7 @@
 name: windows
 on:
   push:
-    branches: [main, feature/bloodcast-ai]
+    branches: [main, feature/bloodcast-ai, feature/ai-byok-0.3]
   workflow_dispatch:
     inputs:
       real_ai:
@@ -14,6 +14,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - run: python scripts/check-vault.py
       - name: Install Blood
         shell: pwsh
         run: |

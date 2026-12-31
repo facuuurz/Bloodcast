@@ -1,0 +1,34 @@
+/// Appended only to the separate test entry in a disposable checkout.
+priv fn cloud_fixture(jobs: std.sync.Channel<bloodcast.ai.Request>, done: std.sync.Channel<bloodcast.ai.Event>, cancel: std.sync.Channel<u64>) -> u8 {
+    let serial: u64 = 0
+    for provider in ["OpenAI", "Anthropic", "Google"] {
+        let model = match provider { "OpenAI" => "gpt-test", "Anthropic" => "claude-test", _ => "gemini-test" }
+        for step in 0..4u64 {
+            serial += 1
+            let pair = bloodcast.ai.messages("Translate", "Spanish", "Hello", "")
+            let q = bloodcast.ai.Request {
+                token: serial, provider: provider.clone(), model: model.clone(), probe: step < 2,
+                operation: if step == 0 { 3 } else { 0 }, credential: if step == 0 { "fixture-only" } else { "" },
+                input: pair.1.clone(), system: pair.0.clone(), approved: step >= 2, timeout_s: 5
+            }
+            let _ = jobs.send(move q)
+            let answer = ""
+            loop {
+                let e = done.recv() catch { _ => return 21 }
+                if e.token != serial { return 22 }
+                if !e.finished {
+                    answer.push(e.text)
+                    if step == 3 { let _ = cancel.send(serial) }
+                    continue
+                }
+                if step == 3 {
+                    if e.error != "Cancelled" || answer != "Árbol" { return 23 }
+                } else if !e.error.is_empty() { return 24 }
+                if step == 1 && (e.models.len() != 1 || e.models[0] != model) { return 25 }
+                if step == 2 && answer != "Árbol 日本語" { return 26 }
+                break
+            }
+        }
+    }
+    0
+}
