@@ -1,0 +1,214 @@
+/// Text-only adapters. No attachment, tool execution or server-side conversation ID.
+namespace bloodcast.ai
+
+pub struct CloudError { pub reason: str }
+@derive(std.Json)
+priv struct Turn { role: str, content: str }
+@derive(std.Json)
+priv struct Responses {
+    model: str, instructions: str, input: Vec<Turn>, max_output_tokens: u64,
+    stream: bool = true, store: bool = false
+}
+@derive(std.Json)
+priv struct Claude {
+    model: str, system: str, messages: Vec<Turn>, max_tokens: u64, stream: bool = true
+}
+@derive(std.Json)
+priv struct Part { text: str = "", thought: bool = false }
+@derive(std.Json)
+priv struct Content { role: str = "", parts: Vec<Part> = [] }
+@derive(std.Json)
+priv struct Instruction { parts: Vec<Part> }
+@derive(std.Json)
+priv struct Budget { @std.Json(rename: "maxOutputTokens") tokens: u64 }
+@derive(std.Json)
+priv struct Gemini {
+    @std.Json(rename: "systemInstruction") instruction: Instruction
+    contents: Vec<Content>
+    @std.Json(rename: "generationConfig") config: Budget
+}
+
+pub fn eligible(provider: str, model: str) -> bool {
+    if model.len() > 128 || model.len() < 5 { return false }
+    for i in 0..model.len() {
+        let b = model.byte(i)
+        if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '.' || b == '_') { return false }
+    }
+    for x in ["audio", "image", "realtime", "tts", "transcribe", "embedding", "live-", "robotics", "computer-use", "deep-research", "search-preview", "moderation"] {
+        if model.contains(x) { return false }
+    }
+    match provider {
+        "OpenAI" => model.starts_with("gpt-")
+        "Anthropic" => model.starts_with("claude-")
+        "Google" => model.starts_with("gemini-")
+        _ => false
+    }
+}
+
+pub fn cloud_path(q: Request) -> str fails { CloudError } {
+    if q.probe {
+        return match q.provider {
+            "OpenAI" => "/v1/models"
+            "Anthropic" => "/v1/models?limit=1000"
+            "Google" => "/v1beta/models?pageSize=1000"
+            _ => fail CloudError { reason: "Unknown provider" }
+        }
+    }
+    if !eligible(q.provider, q.model) { fail CloudError { reason: "Select a model in AI Settings" } }
+    match q.provider {
+        "OpenAI" => "/v1/responses"
+        "Anthropic" => "/v1/messages"
+        _ => "/v1beta/models/${q.model}:streamGenerateContent?alt=sse"
+    }
+}
+
+pub fn cloud_body(q: Request) -> str fails { CloudError } {
+    if !q.approved || !eligible(q.provider, q.model) || q.input.trim().is_empty() ||
+        q.input.len() > 16_384 || q.system.len() > 4096 || q.predict < 16 || q.predict > 8192 {
+        fail CloudError { reason: "Check consent, input and AI settings" }
+    }
+    let turns: Vec<Turn> = []
+    if !q.previous_input.is_empty() && !q.previous_answer.is_empty() &&
+        q.previous_input.len() <= 8192 && q.previous_answer.len() <= 16000 {
+        turns.push(Turn { role: "user", content: q.previous_input.clone() })
+        turns.push(Turn { role: "assistant", content: q.previous_answer.clone() })
+    }
+    turns.push(Turn { role: "user", content: q.input.clone() })
+    if q.provider == "OpenAI" {
+        return std.json.encode(Responses { model: q.model.clone(), instructions: q.system.clone(), input: turns, max_output_tokens: q.predict })
+    }
+    if q.provider == "Anthropic" {
+        return std.json.encode(Claude { model: q.model.clone(), system: q.system.clone(), messages: turns, max_tokens: q.predict })
+    }
+    let contents: Vec<Content> = []
+    for t in turns {
+        contents.push(Content { role: if t.role == "assistant" { "model" } else { "user" }, parts: [Part { text: t.content.clone() }] })
+    }
+    std.json.encode(Gemini { instruction: Instruction { parts: [Part { text: q.system.clone() }] }, contents, config: Budget { tokens: q.predict } })
+}
+
+@derive(std.Json)
+priv struct Entry {
+    id: str = ""
+    name: str = ""
+    @std.Json(rename: "supportedGenerationMethods") methods: Vec<str> = []
+}
+@derive(std.Json)
+priv struct Catalog {
+    data: Vec<Entry> = []
+    models: Vec<Entry> = []
+    has_more: bool = false
+    @std.Json(rename: "nextPageToken") next: str = ""
+}
+priv const MALFORMED: str = "Invalid or interrupted cloud response"
+pub fn catalog(q: Request, raw: str) -> Event fails { CloudError } {
+    let page = std.json.decode<Catalog>(raw) catch { _ => fail CloudError { reason: MALFORMED } }
+    let result = Event { token: q.token }
+    if page.data.len() + page.models.len() > 4096 { fail CloudError { reason: MALFORMED } }
+    if q.provider == "Google" {
+        for m in page.models {
+            if !m.name.starts_with("models/") || !m.methods.contains("generateContent") { continue }
+            let id = m.name[7..m.name.len()]
+            if eligible(q.provider, id) { result.models.push(id.clone()) }
+        }
+    } else {
+        for m in page.data { if eligible(q.provider, m.id) { result.models.push(m.id.clone()) } }
+    }
+    result.text = "${q.provider} connected · ${result.models.len()} text models"
+    if page.has_more || !page.next.is_empty() { result.text.push(" (first page)") }
+    result
+}
+
+@derive(std.Json)
+priv struct Kind { @std.Json(rename: "type") kind: str = "" }
+@derive(std.Json)
+priv struct Change { delta: str }
+@derive(std.Json)
+priv struct Block {
+    @std.Json(rename: "type") kind: str = ""
+    text: str = ""
+    stop_reason: str = ""
+}
+@derive(std.Json)
+priv struct Update { delta: Block }
+@derive(std.Json)
+priv struct Candidate {
+    content: Content = Content {}
+    @std.Json(rename: "finishReason") finish: str = ""
+}
+@derive(std.Json)
+priv struct Candidates { candidates: Vec<Candidate> = [] }
+
+pub struct Events {
+    line: Vec<u8> = []
+    data: str = ""
+    ended: bool = false
+    visible: bool = false
+    frames: u64 = 0
+    bytes: u64 = 0
+}
+
+priv fn Events.dispatch(mut d: Events, q: Request, done: std.sync.Channel<Event>) fails { CloudError } {
+    if d.data.is_empty() { return }
+    let raw = d.data.clone()
+    d.data = ""
+    if d.ended && raw == "[DONE]" { return }
+    d.frames += 1
+    if d.ended || d.frames > 8192 { fail CloudError { reason: MALFORMED } }
+    let text = ""
+    if q.provider == "Google" {
+        let packet = std.json.decode<Candidates>(raw) catch { _ => fail CloudError { reason: MALFORMED } }
+        if packet.candidates.len() != 1 { fail CloudError { reason: "Gemini blocked or returned no text" } }
+        let c = packet.candidates[0]
+        for p in c.content.parts { if !p.thought { text.push(p.text) } }
+        if !c.finish.is_empty() {
+            if c.finish != "STOP" { fail CloudError { reason: "Gemini stopped early. Check input or output budget." } }
+            d.ended = true
+        }
+    } else {
+        let event = std.json.decode<Kind>(raw) catch { _ => fail CloudError { reason: MALFORMED } }
+        if event.kind == "error" || event.kind.is_empty() { fail CloudError { reason: MALFORMED } }
+        if q.provider == "OpenAI" {
+            match event.kind {
+                "response.output_text.delta" => {
+                    let x = std.json.decode<Change>(raw) catch { _ => fail CloudError { reason: MALFORMED } }
+                    text = x.delta.clone()
+                }
+                "response.completed" => d.ended = true
+                "response.failed" | "response.incomplete" | "response.refusal.delta" => fail CloudError { reason: "OpenAI stopped early. Check input or output budget." }
+                _ => {}
+            }
+        } else if event.kind == "message_stop" { d.ended = true }
+        else if event.kind == "content_block_delta" || event.kind == "message_delta" {
+            let x = std.json.decode<Update>(raw) catch { _ => fail CloudError { reason: MALFORMED } }
+            if x.delta.kind == "text_delta" { text = x.delta.text.clone() }
+            if x.delta.stop_reason == "max_tokens" || x.delta.stop_reason == "refusal" { fail CloudError { reason: "Claude stopped early. Check input or output budget." } }
+        }
+    }
+    d.bytes += text.len()
+    if d.bytes > 65536 { fail CloudError { reason: "Answer too large" } }
+    if !text.trim().is_empty() { d.visible = true }
+    if !text.is_empty() { let _ = done.send(Event { token: q.token, text, finished: false }) }
+}
+
+pub fn Events.feed(mut d: Events, bytes: [u8], q: Request, done: std.sync.Channel<Event>) fails { CloudError } {
+    for b in bytes {
+        if b == '\n' {
+            let s = std.bytes.to_str(d.line.view_of()) catch { _ => fail CloudError { reason: MALFORMED } }
+            if s.trim().is_empty() { d.dispatch(q, done)? }
+            else if s.starts_with("data:") {
+                if !d.data.is_empty() { d.data.push("\n") }
+                d.data.push(s[5..s.len()].trim())
+            }
+            d.line.clear()
+        } else {
+            if d.line.len() + d.data.len() >= 262144 { fail CloudError { reason: MALFORMED } }
+            d.line.push(b)
+        }
+    }
+}
+
+pub fn Events.finish(mut d: Events, q: Request, done: std.sync.Channel<Event>) fails { CloudError } {
+    d.feed(std.bytes.of_str("\n\n"), q, done)?
+    if !d.visible || !d.ended { fail CloudError { reason: MALFORMED } }
+}

@@ -27,7 +27,6 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: clang -O2 -c scripts/cloud.c -o cloud.obj
       - name: Install Blood
         shell: pwsh
         run: |
@@ -63,7 +62,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash scripts/ci-linux-setup.sh
-      - run: bash scripts/build-cloud.sh
       - run: blood test
       - run: blood build bloodcast.ai.harness.main -o ai-harness
       - run: python3 scripts/ai-integration.py ./ai-harness

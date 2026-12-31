@@ -14,7 +14,6 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: clang -O2 -c scripts/cloud.c -o cloud.obj
       - name: Install Blood
         shell: pwsh
         run: |

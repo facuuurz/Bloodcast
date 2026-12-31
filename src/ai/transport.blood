@@ -2,6 +2,10 @@
 namespace bloodcast.ai
 
 pub struct Request {
+    pub provider: str = "Ollama"
+    pub approved: bool = false
+    pub credential: str = ""
+    pub operation: u32 = 0
     pub token: u64
     pub model: str
     pub probe: bool = false
@@ -269,6 +273,11 @@ pub fn serve(jobs: std.sync.Channel<Request>, done: std.sync.Channel<Event>, can
         let q = jobs.recv() catch { _ => return }
         if jobs.is_closed() { return }
         while (cancel.try_recv()).ok() is .Some(id) { cancelled = std.num.max(cancelled, id) }
+        if q.provider != "Ollama" {
+            let result = provide { Cloud } { cloud(q, jobs, done, cancel, mut cancelled) }
+            let _ = done.send(move result)
+            continue
+        }
         if q.token <= cancelled {
             let _ = done.send(Event { token: q.token, error: "Cancelled" })
             continue
