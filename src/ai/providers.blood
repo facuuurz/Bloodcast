@@ -212,3 +212,45 @@ pub fn Events.finish(mut d: Events, q: Request, done: std.sync.Channel<Event>) f
     d.feed(std.bytes.of_str("\n\n"), q, done)?
     if !d.visible || !d.ended { fail CloudError { reason: MALFORMED } }
 }
+
+test "cloud JSON separates messages and rejects unapproved or misrouted prompts" {
+    let q = Request { token: 1, provider: "OpenAI", model: "gpt-test", input: "café \"\n日本語", system: "Explain", previous_input: "one", previous_answer: "two" }
+    assert (try cloud_body(q)).ok() is .None
+    q.approved = true
+    let r = std.json.decode<Responses>(cloud_body(q)?)?
+    assert !r.store && r.stream && r.input.len() == 3 && r.input[2].content == q.input
+    q.provider = "Anthropic"
+    assert (try cloud_body(q)).ok() is .None
+    q.model = "claude-test"
+    let c = std.json.decode<Claude>(cloud_body(q)?)?
+    assert c.messages[1].role == "assistant" && c.system == "Explain"
+    q.provider = "Google"
+    q.model = "gemini-test"
+    let g = std.json.decode<Gemini>(cloud_body(q)?)?
+    assert g.contents[1].role == "model" && g.contents[2].parts[0].text == q.input
+    assert !eligible("Google", "gemini-test?key=bad") && !eligible("OpenAI", "gpt-image-test")
+    let list = catalog(q, "{\"models\":[{\"name\":\"models/gemini-test\",\"supportedGenerationMethods\":[\"generateContent\"]},{\"name\":\"models/gemini-other\"}]}")?
+    assert list.models.len() == 1 && list.models[0] == q.model
+}
+
+test "SSE accepts byte-split UTF-8 and refuses incomplete streams and error packets" {
+    let done = std.sync.Channel.unbounded<Event>()
+    defer done.release()
+    for provider in ["OpenAI", "Anthropic", "Google"] {
+        let q = Request { token: 42, provider: provider.clone(), model: "" }
+        let d = Events {}
+        let wire = match provider {
+            "OpenAI" => "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Á日本\"}\r\n\r\ndata: {\"type\":\"response.completed\"}\n\n"
+            "Anthropic" => "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Á日本\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
+            _ => "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"internal\",\"thought\":true},{\"text\":\"Á日本\"}]},\"finishReason\":\"STOP\"}]}\n\n"
+        }
+        let bytes = std.bytes.of_str(wire)
+        for i in 0..bytes.len() { d.feed(bytes[i..i + 1], q, done)? }
+        d.finish(q, done)?
+        let .Some(e) = (done.try_recv()).ok() else { assert false; return }
+        assert e.text == "Á日本" && !e.finished && e.token == 42
+        let broken = Events {}
+        assert (try broken.finish(q, done)).ok() is .None
+        assert (try broken.feed(std.bytes.of_str("data: {\"type\":\"error\"}\n\n"), q, done)).ok() is .None
+    }
+}

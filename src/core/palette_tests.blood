@@ -437,3 +437,32 @@ test "the head and the foot drag the window, the search field and the rows do no
         for at in [(left + 300.0, top + 29.0), (left + 300.0, top + 150.0)] { assert !pull(mut s, at.0, at.1).contains("start") }
     }
 }
+
+test "cloud approval is one-shot and switching drops pending work and private context" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = fresh()
+        s.settings.ai.enabled = true
+        s.go("ai-settings", "", 1)
+        s.ai_action("provider", 1)
+        assert fresh().settings.ai.provider == "OpenAI" && s.chat.queue.is_empty()
+        s.chat.models = ["gpt-test"]
+        s.ai_action("model", 1)
+        s.ai_action("pick:gpt-test", 1)
+        assert fresh().settings.ai.selected() == "gpt-test"
+        s.go("ai", "private test", 1)
+        enter(mut s)
+        assert s.chat.queue.is_empty() && s.detail.contains("charges")
+        enter(mut s)
+        assert s.chat.queue.len() == 1 && s.chat.queue[0].approved
+        s.ai_action("provider", 1)
+        assert s.settings.ai.provider == "Anthropic" && !s.chat.busy && s.chat.queue.is_empty()
+        assert s.chat.input.is_empty() && s.chat.previous_answer.is_empty() && s.chat.models.is_empty()
+        assert !s.ai_receive(bloodcast.ai.Event { token: 1, text: "stale" })
+        s.go("ai-settings", "", 1)
+        s.ai_action("session-key", 1)
+        s.import_credential("synthetic-private-value")
+        assert s.chat.queue[0].operation == 3
+        let settings = std.sys.Fs.read_text("/c/settings.json")?
+        assert !settings.contains("synthetic-private-value") && !settings.contains("private test")
+    }
+}

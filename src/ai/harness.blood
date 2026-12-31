@@ -110,7 +110,7 @@ priv fn run(mode: str, jobs: std.sync.Channel<bloodcast.ai.Request>, done: std.s
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { bloodcast.ai.Cloud, std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
         if args.len() != 1 { return 2 }
         let jobs = std.sync.Channel.unbounded<bloodcast.ai.Request>()

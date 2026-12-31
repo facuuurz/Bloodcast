@@ -105,6 +105,15 @@ static int append(Job *j,const void *data,size_t n){
 }
 
 #ifndef _WIN32
+static size_t check_status(char *line,size_t size,size_t count,void *ctx){
+    size_t n=size*count;
+    (void)ctx;
+    if(n>=12 && !memcmp(line,"HTTP/",5)){
+        const char *space=memchr(line,32,n);
+        if(!space || (size_t)(line+n-space)<4 || (space[1]!='1' && memcmp(space+1,"200",3))) return 0;
+    }
+    return n;
+}
 static size_t receive(char *data,size_t size,size_t count,void *ctx){
     Job *j=ctx;
     size_t n=size*count;
@@ -134,6 +143,7 @@ static int exchange(Job *j){
     SET(NOSIGNAL,1L);
     SET(HTTPHEADER,h);
     SET(FAILONERROR,1L);
+    SET(HEADERFUNCTION,check_status);
     SET(CONNECTTIMEOUT,10L);
     SET(TIMEOUT,(long)j->timeout);
     SET(WRITEFUNCTION,receive);
